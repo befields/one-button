@@ -265,7 +265,10 @@ export class LevelView {
     const l = this.l;
     const row = h('div', { class: 'button-row' });
     if (l.kind === 'playbook' && l.checkMode) row.append(h('label', { class: 'switch', 'data-target': 'check', title: 'Check mode: a dry run that changes nothing' }, h('input', { type: 'checkbox', checked: this.check, onchange: (e: Event) => { this.check = (e.target as HTMLInputElement).checked; this.renderYaml(); this.coachEvent('set'); } }), h('span', {}, 'Check (dry run)')));
-    else row.append(h('span', { class: 'side' }, this.betsOn() ? h('span', { class: 'bet-hint small dim' }, 'Bet first: click the ? under each host') : null));
+    else {
+      if (this.betsOn()) row.append(h('span', { class: 'bet-hint small' }, 'Bet first: click the ? under each host'));
+      row.append(h('span', { class: 'side' }));
+    }
     const label = l.kind === 'inventory' ? 'Ping' : l.kind === 'template' ? 'Launch' : l.kind === 'workflow' ? 'Run all' : 'Run';
     row.append(h('button', { class: 'one-button', 'data-target': 'button', 'aria-label': `${label} (Space)`, title: `${label} (Space or R)`, onclick: () => void this.go() }, h('span', { class: 'ob-ring' }), h('span', { class: 'ob-label' }, label)));
     const tools = h('div', { class: 'side tools' });
@@ -283,7 +286,8 @@ export class LevelView {
     const bottom = narrow ? 0 : innerHeight - (r('.bottom')?.top ?? innerHeight);
     const left = narrow ? 0 : r('.panel.left')?.right ?? 0;
     const right = narrow ? 0 : innerWidth - (r('.panel.right')?.left ?? innerWidth);
-    this.env.island.setInsets(top, right, narrow ? innerHeight * 0.45 : bottom, left);
+    // On a narrow screen the labels layer is the top 45% (style.css) and the panels start below it.
+    this.env.island.setInsets(top, right, narrow ? innerHeight * 0.55 : bottom, left);
   }
 
   private frame() {

@@ -376,7 +376,7 @@ code.fixed { padding: 2px 8px; border-radius: 6px; background: rgba(255, 255, 25
 .bet.green { border: 2px solid var(--ok); color: var(--ok); }
 .bet.yellow { border: 2px solid var(--changed); color: var(--changed); }
 .bet.red { border: 2px solid var(--bad); color: var(--bad); }
-.bet-hint { white-space: nowrap; }
+.bet-hint { grid-column: 1 / -1; justify-self: center; text-align: center; color: var(--text); background: var(--glass); border: 1px solid var(--line); padding: 3px 12px; border-radius: 999px; margin-bottom: 12px; }
 .hlabel.lit .hname { border-color: var(--ok); }
 
 /* Beam, the guide */

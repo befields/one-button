@@ -9,6 +9,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { Status } from '../engine/model.ts';
+import { Festival } from './festival.ts';
 
 export type Face = 'calm' | 'happy' | 'sad' | 'sleep' | 'busy' | 'wow';
 export interface HostView { name: string; groups: string[]; down?: boolean; face?: Face }
@@ -61,6 +62,12 @@ export class Island {
   private dragHost: HostObj | null = null;
   private down: { x: number; y: number; t: number; host: HostObj | null; moved: boolean } | null = null;
   frames = 0;
+  /** Visitors, storm, pedestal, archipelago and the light show. */
+  readonly fest: Festival;
+  private view: 'island' | 'map' = 'island';
+  private storm = 0;
+  private flick = 0;
+  private baseLight = { sun: 2.4, hemi: 0.9 };
   private bloomOn = true;
   motion = true;
   paused = false;
@@ -97,6 +104,7 @@ export class Island {
     this.scene.add(this.sky, this.sea, this.ground, this.padsG, this.hostsG, this.fx, this.lighthouse);
     this.buildIsland();
     this.buildLighthouse();
+    this.fest = new Festival(this.scene, (n) => this.hosts.get(n)?.target ?? null, () => [...this.hosts.values()].filter((h) => !h.down).map((h) => h.name));
 
     try {
       this.composer = new EffectComposer(this.renderer);
@@ -135,7 +143,7 @@ export class Island {
       transparent: false, fog: true,
       uniforms: { t: { value: 0 }, deep: { value: new THREE.Color(0x0c2f55) }, shallow: { value: new THREE.Color(0x1f7a9c) }, glint: { value: new THREE.Color(0xffd2a1) }, fogColor: { value: new THREE.Color() }, fogNear: { value: 60 }, fogFar: { value: 160 } },
       vertexShader: 'varying vec3 vW; #include <fog_pars_vertex>\nvoid main(){ vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz; vec4 mvPosition = viewMatrix * w; gl_Position = projectionMatrix * mvPosition; #include <fog_vertex>\n}'.replace(/#include <(\w+)>/g, (m) => `\n${m}\n`),
-      fragmentShader: 'uniform float t; uniform vec3 deep; uniform vec3 shallow; uniform vec3 glint; varying vec3 vW; #include <fog_pars_fragment>\nvoid main(){ float d = length(vW.xz); float shore = smoothstep(18.0, 11.5, d); float w = sin(vW.x*0.35 + t*0.9) * sin(vW.z*0.3 - t*0.7) + sin((vW.x+vW.z)*0.6 + t*1.3)*0.5; vec3 c = mix(deep, shallow, shore*0.85); c += glint * pow(max(w,0.0),6.0) * 0.18; float foam = smoothstep(12.6, 11.4, d) * (0.5 + 0.5*sin(t*1.6 + d*3.0)); c = mix(c, vec3(0.95), foam*0.35); gl_FragColor = vec4(c,1.0); #include <fog_fragment>\n}'.replace(/#include <(\w+)>/g, (m) => `\n${m}\n`),
+      fragmentShader: 'uniform float t; uniform vec3 deep; uniform vec3 shallow; uniform vec3 glint; varying vec3 vW; #include <fog_pars_fragment>\nvoid main(){ float d = length(vW.xz); float shore = smoothstep(18.0, 11.5, d); float w = sin(vW.x*0.35 + t*0.9) * sin(vW.z*0.3 - t*0.7) + sin((vW.x+vW.z)*0.6 + t*1.3)*0.5; vec3 c = mix(deep, shallow, shore*0.85); c += glint * pow(max(w,0.0),10.0) * 0.09; float foam = smoothstep(12.6, 11.4, d) * (0.5 + 0.5*sin(t*1.6 + d*3.0)); c = mix(c, vec3(0.95), foam*0.35); gl_FragColor = vec4(c,1.0); #include <fog_fragment>\n}'.replace(/#include <(\w+)>/g, (m) => `\n${m}\n`),
     });
     const m = new THREE.Mesh(geo, mat);
     m.position.y = -0.35;
@@ -372,12 +380,12 @@ export class Island {
     if (dark) {
       sky.uniforms.top.value.setHex(0x070f24); sky.uniforms.mid.value.setHex(0x1b2f5c); sky.uniforms.bottom.value.setHex(0xe0794e);
       sea.uniforms.deep.value.setHex(0x0a2546); sea.uniforms.shallow.value.setHex(0x1a6b8c);
-      this.sun.color.setHex(0xffb98a); this.sun.intensity = 1.7; this.hemi.intensity = 0.35; (this.scene.fog as THREE.Fog).color.setHex(0x1a2a4c);
+      this.sun.color.setHex(0xffb98a); this.baseLight = { sun: 1.7, hemi: 0.35 }; (this.scene.fog as THREE.Fog).color.setHex(0x1a2a4c);
       this.renderer.toneMappingExposure = 0.95; if (this.bloom) this.bloom.strength = 0.45;
     } else {
       sky.uniforms.top.value.setHex(0x5aa0e6); sky.uniforms.mid.value.setHex(0xa8d4f5); sky.uniforms.bottom.value.setHex(0xffe4c2);
       sea.uniforms.deep.value.setHex(0x1f6fa8); sea.uniforms.shallow.value.setHex(0x3fb5c9);
-      this.sun.color.setHex(0xfff1dc); this.sun.intensity = 2.3; this.hemi.intensity = 0.6; (this.scene.fog as THREE.Fog).color.setHex(0xbcdcf5);
+      this.sun.color.setHex(0xfff1dc); this.baseLight = { sun: 2.3, hemi: 0.6 }; (this.scene.fog as THREE.Fog).color.setHex(0xbcdcf5);
       this.renderer.toneMappingExposure = 1.0; if (this.bloom) this.bloom.strength = 0.2;
     }
     sea.uniforms.fogColor.value.copy((this.scene.fog as THREE.Fog).color);
@@ -407,7 +415,8 @@ export class Island {
     const { top, right, bottom, left } = this.insets;
     const fw = Math.max(200, this.w - left - right), fh = Math.max(200, this.h - top - bottom);
     const box = new THREE.Box3().setFromPoints([new THREE.Vector3(-ISLAND_R * 0.85, 0, -9), new THREE.Vector3(ISLAND_R * 0.85, 3, ISLAND_R * 0.8), new THREE.Vector3(0, 8.6, -7.2)]);
-    for (const h of this.hosts.values()) box.expandByPoint(h.target.clone().add(new THREE.Vector3(1.4, 2.6, 1.4))).expandByPoint(h.target.clone().add(new THREE.Vector3(-1.4, 0, -1)));
+    if (this.view === 'map') for (const p of this.fest.islePositions()) box.expandByPoint(p.clone().add(new THREE.Vector3(4, 2, 4))).expandByPoint(p.clone().add(new THREE.Vector3(-4, 0, -4)));
+    else for (const h of this.hosts.values()) box.expandByPoint(h.target.clone().add(new THREE.Vector3(1.4, 2.6, 1.4))).expandByPoint(h.target.clone().add(new THREE.Vector3(-1.4, 0, -1)));
     const size = box.getSize(new THREE.Vector3());
     const centre = box.getCenter(new THREE.Vector3());
     this.camTarget.set(centre.x, 1.2, centre.z + 0.5);
@@ -432,10 +441,21 @@ export class Island {
     else if (kind === 'hosttop') { const h = this.hosts.get(name); if (h) p = h.group.position.clone().add(new THREE.Vector3(0, 2.9, 0)); }
     else if (kind === 'pad') { const pd = this.pads.get(name); if (pd) p = pd.pos.clone().add(new THREE.Vector3(0, 0, 2.6)); }
     else if (kind === 'lighthouse') p = new THREE.Vector3(0, 8.9, -7.2);
+    else if (kind === 'pedestal') p = this.fest.pedestalAnchor();
+    else if (kind === 'isle') { const q = this.fest.islePositions()[Number(name)]; if (q) p = q.clone().add(new THREE.Vector3(0, 3.2, 0)); }
     if (!p) return null;
     p.project(this.camera);
     return { x: (p.x + 1) / 2 * this.w, y: (1 - p.y) / 2 * this.h, vis: p.z < 1 };
   }
+
+  // ------------------------------------------------------------------ festival hooks
+  /** 'map' pulls the camera out to show every isle reached; 'island' frames the hosts. */
+  setView(v: 'island' | 'map') { if (this.view === v) return; this.view = v; this.fit(); }
+  setStorm(on: boolean) { this.storm = on ? 1 : 0; this.fest.setStorm(on); }
+  /** The lights stutter: a power flicker. */
+  flicker() { this.flick = 1; this.fest.lightning(); }
+  /** Points the lighthouse beam at a host for a while (drills, aims). */
+  aimBeam(name: string | null, ms = 1600) { const h = name ? this.hosts.get(name) : null; this.beamTarget = h ? h.target.clone() : null; this.beamUntil = performance.now() + ms; }
 
   // ------------------------------------------------------------------ input
   private pick(e: PointerEvent): { host?: HostObj; pad?: string } {
@@ -536,6 +556,12 @@ export class Island {
       bmat.opacity += (0.22 - bmat.opacity) * 0.15;
     } else bmat.opacity *= 0.9;
     (this.lamp.material as THREE.MeshStandardMaterial).emissiveIntensity = 1.5 + (this.motion ? Math.sin(t * 2) * 0.3 : 0);
+    this.fest.motion = this.motion;
+    this.fest.update(dt, now);
+    // Storms and power flickers dim the island.
+    this.flick = Math.max(0, this.flick - dt / 1400);
+    const dim = (1 - this.storm * 0.55) * (1 - (this.flick > 0 ? (Math.sin(this.flick * 40) > 0 ? 0.7 : 0.3) * this.flick : 0));
+    this.sun.intensity = this.baseLight.sun * dim; this.hemi.intensity = this.baseLight.hemi * (0.5 + dim * 0.5);
     if (this.composer && this.bloomOn) this.composer.render(); else this.renderer.render(this.scene, cam);
     this.placeLabels();
   }

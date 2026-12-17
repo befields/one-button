@@ -38,7 +38,7 @@ export interface PlayChoices {
   roles?: string[];
 }
 
-export interface CoachStep { text: string; target?: string; expect?: 'next' | 'add' | 'set' | 'run' | 'move' | 'assign' | 'link'; }
+export interface CoachStep { text: string; target?: string; expect?: 'next' | 'add' | 'set' | 'run' | 'move' | 'assign' | 'link' | 'fix' | 'bet'; }
 
 interface Base {
   id: string;
@@ -66,6 +66,8 @@ export interface InventoryLevel extends Base {
   goals: Goal[];
   /** The ping pattern used when the button is pressed. */
   ping: string;
+  /** Patterns the player may aim the beam with; the right one hits the same hosts as `ping`. */
+  aim?: string[];
   solution: Record<string, string[]>;
 }
 
@@ -79,6 +81,8 @@ export interface AdhocLevel extends Base {
   solution: { pattern: string; task: Playbook[0]['tasks'][0] };
   /** The ticket expects a failure on the first try (a planned lesson). */
   plannedFail?: boolean;
+  /** After a run that works, a power flicker restarts every host: services not enabled stop. */
+  event?: 'flicker';
 }
 
 /** Build a playbook. */
@@ -108,6 +112,7 @@ export interface PlaybookLevel extends Base {
   requireIdempotent?: boolean;
   /** The ticket is only done in check mode (nothing may change). */
   requireCheck?: boolean;
+  event?: 'flicker';
 }
 
 /** Fill in a job template from the controller's objects, then launch it. */
@@ -140,7 +145,31 @@ export interface WorkflowLevel extends Base {
   order?: [string, string][];
 }
 
-export type Level = InventoryLevel | AdhocLevel | PlaybookLevel | TemplateLevel | WorkflowLevel;
+/** The prologue: log in to each host by hand and pick the right action from its menu. */
+export interface ManualLevel extends Base {
+  kind: 'manual';
+  hosts: HostSpec[];
+  /** The right action: what it is called in the menu, and the service it starts. */
+  fix: { label: string; svc: string };
+  /** Wrong actions in the menu. */
+  decoys: string[];
+  /** What every host must look like at the end (the fix applied everywhere). */
+  goals: Goal[];
+  /** Seconds before the ferry docks (no limit if absent). */
+  seconds?: number;
+  /** Too many hosts to do by hand: the clock stops after `seconds` and the level ends in a win. */
+  overwhelm?: boolean;
+}
+
+/** A quick round-based challenge: pick the right answer for each request, against the clock. */
+export interface DrillLevel extends Base {
+  kind: 'drill';
+  hosts: HostSpec[];
+  seconds: number;
+  rounds: { ask: string; options: string[]; answer: number; why: string; pattern?: boolean }[];
+}
+
+export type Level = InventoryLevel | AdhocLevel | PlaybookLevel | TemplateLevel | WorkflowLevel | ManualLevel | DrillLevel;
 
 /** A short, interactive tour that teaches words before they are used. */
 export interface LessonStep { term?: string; text: string; focus?: string; yaml?: string }
@@ -149,4 +178,4 @@ export interface Lesson { world: number; title: string; steps: LessonStep[]; hos
 export interface Question { q: string; choices: string[]; answer: number; why: string; yaml?: string; term?: string }
 export interface Checkpoint { world: number; questions: Question[]; /** The no-hints ticket at the end. */ final: string; pass: number }
 
-export interface World { n: number; name: string; tagline: string; team: string; learn: string[]; canNow: string[] }
+export interface World { n: number; name: string; night: string; tagline: string; team: string; learn: string[]; canNow: string[] }

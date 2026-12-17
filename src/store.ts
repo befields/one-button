@@ -30,5 +30,11 @@ export const store = {
   learn(term: string) { addTo('terms', term); },
   get expertBest(): number { return get<number>('expert', 0); },
   set expertBest(n: number) { if (n > get<number>('expert', 0)) set('expert', n); },
+  /** Festival takings: coins from visitors served and bets won. */
+  get coins(): number { return get<number>('coins', 0); },
+  addCoins(n: number) { set('coins', Math.max(0, get<number>('coins', 0) + n)); },
+  /** First-time explanations already shown. */
+  seen: (k: string) => list('seen').includes(k),
+  markSeen(k: string) { addTo('seen', k); },
   reset() { for (const k of Object.keys(localStorage)) if (k.startsWith(K)) localStorage.removeItem(k); },
 };

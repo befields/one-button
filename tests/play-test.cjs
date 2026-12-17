@@ -13,9 +13,11 @@ const { launch, open, waitFrames, check, done } = require('./lib.cjs');
   for (const id of ids) {
     try {
       await page.evaluate((x) => window.__onebutton.open(x, x.startsWith('c')), id);
+      if (id === 'F') await page.click('[data-finale-start]');
       await page.waitForFunction(() => window.__onebutton.screen === 'level');
       await page.evaluate(() => window.__onebutton.solve());
-      await page.click('.one-button');
+      // The prologue and drills have no One Button: drive them through the test hook.
+      if (await page.$('.one-button')) await page.click('.one-button'); else await page.evaluate(() => window.__onebutton.run());
       if (await page.evaluate(() => !!document.querySelector('.survey-prompt'))) {
         await page.click('.survey-prompt [data-answer="redis"]');
       }
@@ -23,7 +25,7 @@ const { launch, open, waitFrames, check, done } = require('./lib.cjs');
       const deadline = Date.now() + 30000;
       let won = false;
       while (Date.now() < deadline) {
-        if (await page.$('.veil.app .win')) { won = true; break; }
+        if (await page.$('.veil.app .win') || await page.$('[data-ending]')) { won = true; break; }
         const q = await page.$('.quiz.one');
         if (q) {
           const ans = await page.evaluate((lid) => window.__onebutton.answer(lid), id);

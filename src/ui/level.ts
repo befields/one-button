@@ -2,19 +2,24 @@
 // middle, and the One Button at the bottom. One class for all five kinds of ticket; each kind adds
 // its own builder and its own way of running.
 import type { Island, HostView } from '../render/island.ts';
-import type { AdhocLevel, Card, CoachStep, InventoryLevel, Level, PlaybookLevel, Question, TemplateLevel, WorkflowLevel } from '../content/types.ts';
+import type { AdhocLevel, Card, CoachStep, DrillLevel, InventoryLevel, Level, ManualLevel, PlaybookLevel, Question, TemplateLevel, WorkflowLevel } from '../content/types.ts';
 import { type HostState, type Play, type Playbook, type Status, type Task, cloneHost, fqcn, newId } from '../engine/model.ts';
 import { type RunEvent, type RunResult, recapLines, runPlaybook } from '../engine/run.ts';
 import { inventoryIni, inventoryYaml, resolvePattern } from '../engine/inventory.ts';
 import { playbookLines, adhoc, q as yq } from '../engine/yaml.ts';
 import { checkGoals, allMet, goalText, type GoalCheck } from '../engine/goals.ts';
-import { startHosts, scenarioProblems } from '../engine/solve.ts';
+import { startHosts, scenarioProblems, lanternOf } from '../engine/solve.ts';
 import { launch, missingFields, runWorkflow, type JobTemplate, type LinkType, type WLink, type Workflow, type NodeResult } from '../engine/controller.ts';
 import { plain } from '../engine/messages.ts';
 import { TERMS } from '../content/teach.ts';
 import { sfx } from '../audio/sfx.ts';
 import { store } from '../store.ts';
 import { $, clear, h, put } from './dom.ts';
+
+/** The ticket kinds this view plays; the prologue and drills have views of their own. */
+export type HostLevel = Exclude<Level, ManualLevel | DrillLevel>;
+type Bet = 'green' | 'yellow' | 'red';
+const BET_WORD: Record<Bet, string> = { green: 'already right', yellow: 'will change', red: 'will fail' };
 
 export interface LevelEnv {
   island: Island;
@@ -39,8 +44,17 @@ const SOCKET_HELP: Record<string, string> = {
   limit: 'Only some of the inventory\'s hosts.',
   survey: 'Questions asked at launch. Each answer becomes an extra variable.',
 };
+/** What each file is, in a sentence, shown above it the first time and in the file view. */
+const FILE_EXPLAIN: Record<HostLevel['kind'], string> = {
+  inventory: 'This is the inventory: the file Ansible reads to know your hosts and their groups. Your logbook writes it for you.',
+  adhoc: 'This is the command you are about to send: one module, run once, on every host the pattern matches. Below it, the same thing written as a playbook.',
+  playbook: 'This is the playbook: your recipe cards written as YAML, the text format Ansible reads. Each card is a task; the list runs top to bottom.',
+  template: 'This is the playbook the job template will run. You do not edit it here: the project brings it from Git.',
+  workflow: 'How the links decide what runs next.',
+};
 const SOCKET_NAME: Record<string, string> = { jobType: 'Job type', inventory: 'Inventory', project: 'Project', playbook: 'Playbook', credential: 'Credential', ee: 'Execution environment', limit: 'Limit', survey: 'Survey' };
 
+const l0kind = (l: Level) => l.kind;
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const clonePb = (pb: Playbook): Playbook => pb.map((p) => ({ ...p, vars: p.vars ? { ...p.vars } : undefined, roles: p.roles ? [...p.roles] : undefined, tasks: p.tasks.map((t) => ({ ...t, id: newId(), args: { ...t.args }, loop: t.loop ? [...t.loop] : undefined })), handlers: p.handlers?.map((t) => ({ ...t, id: newId(), args: { ...t.args } })) }));
 
@@ -63,7 +77,7 @@ export function autoName(t: Task): string {
 }
 
 export class LevelView {
-  readonly l: Level;
+  readonly l: HostLevel;
   private env: LevelEnv;
   private el: HTMLElement;
   private hosts: HostState[] = [];
@@ -84,6 +98,13 @@ export class LevelView {
   private selectedHost: string | null = null;
   private lastChecks: GoalCheck[] = [];
   private done = false;
+  // festival state
+  private aimAt = '';
+  /** The very first logbook has no groups: hosts are written in one by one, and only those are reached. */
+  private written: Set<string> | null = null;
+  private bets: Record<string, Bet> = {};
+  private takings = 0;
+  private coinEl: HTMLElement | null = null;
   // playbook state
   private pb: Playbook = [];
   private cardOf = new Map<string, Card>();
@@ -107,7 +128,7 @@ export class LevelView {
   private scenarioState: Record<string, string[] | null> = {};
   private nodeState: Record<string, NodeResult | 'running' | null> = {};
 
-  constructor(l: Level, env: LevelEnv) {
+  constructor(l: HostLevel, env: LevelEnv) {
     this.l = l;
     this.env = env;
     this.coach = env.expert || env.final ? [] : (l.coach ?? []);
@@ -142,19 +163,37 @@ export class LevelView {
       for (const s of l.scenarios) this.scenarioState[s.name] = null;
     }
     const isl = this.env.island;
-    isl.dragHosts = l.kind === 'inventory';
-    isl.onDrop = (host, pad) => { if (pad) this.assign(host, pad); else this.paintIsland(); };
+    isl.dragHosts = false;
+    isl.onDrop = null;
     isl.onPick = (p) => {
-      if (p.kind === 'host') { if (l.kind === 'inventory') { this.selectedHost = this.selectedHost === p.name ? null : p.name; this.renderLabels(); } else this.inspect(p.name); }
-      else if (p.kind === 'pad' && this.selectedHost) this.assign(this.selectedHost, p.name);
+      if (p.kind !== 'host') return;
+      if (l.kind === 'inventory' && this.written) { this.write(p.name); return; }
+      if (l.kind === 'inventory') { this.selectedHost = this.selectedHost === p.name ? null : p.name; sfx.tick(); this.renderLabels(); this.renderBuilder(); (this.builder.querySelector(`[data-row="${p.name}"] button`) as HTMLElement | null)?.focus(); }
+      else this.inspect(p.name);
     };
-    isl.setHosts(this.views(), l.kind === 'inventory' ? l.groups : []);
+    isl.setHosts(this.views(), []);
     isl.drift = false;
+    isl.setView('island');
+    // Visitors walk up to the servers; a working one earns a coin, a broken one sends them away.
+    const f = isl.fest;
+    f.clearVisitors();
+    f.serves = (name) => { const x = this.hosts.find((y) => y.name === name); return !!x && !x.down && (l.kind === 'inventory' || [...x.services].some(([s, v]) => s !== 'sshd' && v.running)); };
+    f.onCoin = (_n, ok) => { if (ok) { this.takings++; store.addCoins(1); this.paintCoins(); } };
+    f.crowd = l.kind === 'workflow' ? 0 : this.env.final ? 0.4 : 0.7;
+    f.setPedestal(l.kind === 'template' || l.kind === 'workflow');
+    if (l.kind === 'inventory' && !l.aim) this.aimAt = l.ping;
+    if (l.kind === 'inventory' && !l.groups.length) this.written = new Set();
   }
 
   private fixedCard(t: Task): Card {
     return { module: t.module, label: autoName(t), args: Object.fromEntries(Object.entries(t.args).map(([k, v]) => [k, [v]])), notify: t.notify ? [t.notify] : undefined, name: t.name ? [t.name] : undefined };
   }
+
+  private paintCoins() { if (this.coinEl) this.coinEl.textContent = `● ${store.coins}`; }
+  /** World 3 from ticket 3-5 on (and every harbour master) reads the real output: the keeper's log. */
+  private logOpen(): boolean { const l = this.l; const n = Number(l.id.split('-')[1]); return this.env.expert || l.id === 'F' || l.world > 3 || (l.world === 3 && n >= 5); }
+  /** Bets on each host's lantern start in world 2. */
+  private betsOn(): boolean { return this.l.world >= 2 && this.l.kind !== 'workflow' && this.l.kind !== 'inventory'; }
 
   private views(): HostView[] { return this.hosts.map((x) => ({ name: x.name, groups: [...x.groups], down: x.down })); }
 
@@ -165,28 +204,31 @@ export class LevelView {
     const stars = store.stars(l.id);
     const top = h('header', { class: 'hud' },
       h('button', { class: 'btn ghost', onclick: () => env.exit(), 'aria-label': 'Back to the map', title: 'Back to the map (Esc)' }, '← Map'),
-      h('div', { class: 'hud-title' }, h('span', { class: 'tag' }, env.final ? 'Checkpoint' : l.id === 'F' ? 'Final' : `${l.world}-${l.id.split('-')[1] ?? ''}`), h('strong', {}, l.title), h('span', { class: 'dim small' }, ` · ${/team$/i.test(l.team) ? l.team : `${l.team} team`}`)),
+      h('div', { class: 'hud-title' }, h('span', { class: 'tag' }, env.final ? 'Checkpoint' : l.id === 'F' ? 'Final' : `${l.world}-${l.id.split('-')[1] ?? ''}`), h('strong', {}, l.title), h('span', { class: 'dim small' }, ` · from ${l.team}`)),
       h('div', { class: 'spacer' }),
+      this.coinEl = h('span', { class: 'coins', title: 'Festival takings: coins from visitors served and bets won', 'aria-label': 'Coins' }, `● ${store.coins}`),
       stars ? h('span', { class: 'stars small', 'aria-label': `${stars} of 3 stars so far` }, '★'.repeat(stars) + '☆'.repeat(3 - stars)) : null,
       env.final ? null : h('button', { class: 'btn ghost', onclick: () => this.hint(), title: 'Hint (H)' }, 'Hint'),
       h('button', { class: 'btn ghost', onclick: () => env.openTerms(), title: 'Terms book (T)' }, 'Terms'),
     );
     const left = h('aside', { class: 'panel left' },
       h('section', { class: 'ticket' },
-        h('div', { class: 'ticket-head' }, h('span', { class: 'kicker' }, `Ticket from ${l.team}`)),
+        h('div', { class: 'ticket-head' }, h('span', { class: 'kicker' }, `Request from ${l.team}`)),
         h('p', { class: 'ticket-text' }, this.withTerms(l.ticket)),
         this.goalsEl = h('ul', { class: 'goals', 'aria-label': 'Goals' }),
         h('div', { class: 'hintbox', 'aria-live': 'polite' }),
       ),
       h('section', { class: 'console-wrap' },
-        h('div', { class: 'console-head' }, h('span', { class: 'kicker' }, l.kind === 'template' || l.kind === 'workflow' ? 'Job output' : 'Output'), h('span', { class: 'spacer' }), h('button', { class: 'btn tiny ghost', onclick: () => this.skipRun(), title: 'Skip to the end (Esc)' }, 'Skip')),
-        this.consoleEl = h('pre', { class: 'console', 'aria-live': 'polite', tabindex: '0' }, h('span', { class: 'dim' }, l.kind === 'workflow' ? 'Press the button to run the workflow in every scenario.' : 'Press the button to run.')),
+        h('div', { class: 'console-head' }, h('span', { class: 'kicker', title: this.logOpen() ? 'What Ansible prints: one line per host for every task' : 'What happened, in plain words' }, l.kind === 'workflow' ? 'Workflow report' : this.logOpen() ? 'Keeper\'s log' : 'Report'), h('span', { class: 'spacer' }), h('button', { class: 'btn tiny ghost', onclick: () => this.skipRun(), title: 'Skip to the end (Esc)' }, 'Skip')),
+        this.consoleEl = h('pre', { class: 'console', 'aria-live': 'polite', tabindex: '0' }, h('span', { class: 'dim' }, l.kind === 'workflow' ? 'Press the button to run the workflow in every scenario.' : this.logOpen() ? 'Press the button. Ansible prints a line for every host, for every task: green ok means it was already right, yellow changed means Ansible fixed it, red means it failed.' : 'Press the button. What happened on each host shows up here in plain words.')),
       ),
     );
     const right = h('aside', { class: 'panel right' },
       this.builder = h('section', { class: 'builder' }),
-      h('section', { class: `yaml-wrap${env.expert ? ' open' : ''}` },
-        h('div', { class: 'console-head' }, h('span', { class: 'kicker' }, this.yamlTitle())),
+      h('section', { class: `yaml-wrap${env.expert || l.kind === 'workflow' ? ' open' : ''}` },
+        h('div', { class: 'console-head' }, h('span', { class: 'kicker' }, this.yamlTitle()), h('span', { class: 'spacer' }),
+          l.kind === 'workflow' ? null : h('button', { class: 'btn tiny ghost flip', 'data-target': 'flip', 'aria-expanded': String(env.expert), title: 'Turn the card over to see the file Ansible reads (F)', onclick: () => this.flip() }, env.expert ? 'Hide the file' : 'Show the file')),
+        h('p', { class: 'small dim explain' }, FILE_EXPLAIN[l.kind]),
         this.yamlEl = h('div', { class: 'yaml-box' })),
     );
     const bottom = h('div', { class: 'bottom' }, this.buttonRow());
@@ -201,12 +243,19 @@ export class LevelView {
     requestAnimationFrame(() => this.insets());
   }
 
+  private flip() {
+    const w = $('.yaml-wrap', this.el); if (!w) return;
+    const open = w.classList.toggle('open');
+    const b = $('.flip', this.el); if (b) { b.textContent = open ? 'Hide the file' : 'Show the file'; b.setAttribute('aria-expanded', String(open)); }
+    sfx.tick(); this.coachEvent('set'); requestAnimationFrame(() => this.insets());
+  }
+
   private yamlTitle() {
     switch (this.l.kind) {
-      case 'inventory': return 'inventory.yml';
-      case 'adhoc': return 'The command';
-      case 'playbook': return 'site.yml';
-      case 'template': return 'The playbook';
+      case 'inventory': return 'The file: inventory.yml';
+      case 'adhoc': return 'The file: one command';
+      case 'playbook': return 'The file: site.yml';
+      case 'template': return 'The file: the project\'s playbook';
       case 'workflow': return 'What each link means';
     }
   }
@@ -215,7 +264,7 @@ export class LevelView {
     const l = this.l;
     const row = h('div', { class: 'button-row' });
     if (l.kind === 'playbook' && l.checkMode) row.append(h('label', { class: 'switch', 'data-target': 'check', title: 'Check mode: a dry run that changes nothing' }, h('input', { type: 'checkbox', checked: this.check, onchange: (e: Event) => { this.check = (e.target as HTMLInputElement).checked; this.renderYaml(); this.coachEvent('set'); } }), h('span', {}, 'Check (dry run)')));
-    else row.append(h('span', { class: 'side' }));
+    else row.append(h('span', { class: 'side' }, this.betsOn() ? h('span', { class: 'bet-hint small dim' }, 'Bet first: click the ? under each host') : null));
     const label = l.kind === 'inventory' ? 'Ping' : l.kind === 'template' ? 'Launch' : l.kind === 'workflow' ? 'Run all' : 'Run';
     row.append(h('button', { class: 'one-button', 'data-target': 'button', 'aria-label': `${label} (Space)`, title: `${label} (Space or R)`, onclick: () => void this.go() }, h('span', { class: 'ob-ring' }), h('span', { class: 'ob-label' }, label)));
     const tools = h('div', { class: 'side tools' });
@@ -306,36 +355,54 @@ export class LevelView {
     const l = this.l;
     if (l.kind === 'workflow') return;
     const inv = l.kind === 'inventory';
+    let first = true;
     for (const host of this.hosts) {
       const spec = 'hosts' in l ? l.hosts.find((x) => x.name === host.name) : undefined;
       const sel = this.selectedHost === host.name;
       const lab = h('div', { class: `hlabel${sel ? ' sel' : ''}${host.down ? ' down' : ''}`, 'data-anchor': `host:${host.name}`, 'data-target': `host:${host.name}` },
-        h('button', { class: 'hname', 'data-host': host.name, 'aria-pressed': inv ? String(sel) : undefined, onclick: () => { if (inv) { this.selectedHost = sel ? null : host.name; sfx.tick(); this.renderLabels(); } else this.inspect(host.name); }, title: inv ? 'Pick up this host, then click a group' : 'Look inside this host' }, host.name),
+        h('button', { class: 'hname', 'data-host': host.name, 'aria-pressed': inv ? String(sel) : undefined, onclick: () => { if (inv && this.written) { this.write(host.name); return; } if (inv) { this.selectedHost = sel ? null : host.name; sfx.tick(); this.renderLabels(); this.renderBuilder(); } else this.inspect(host.name); }, title: inv ? 'Find this host in the logbook' : 'Look inside this host' }, host.name),
         spec?.role ? h('span', { class: 'role' }, spec.role) : null,
-        h('span', { class: 'gchips' }, ...host.groups.map((g) => inv
-          ? h('button', { class: `gchip g${Math.max(0, l.groups.indexOf(g)) % 6}`, title: `Take ${host.name} out of ${g}`, 'aria-label': `Remove ${host.name} from ${g}`, onclick: () => this.unassign(host.name, g) }, g, ' ×')
-          : h('span', { class: 'gchip plain' }, g))),
+        h('span', { class: 'gchips' }, ...host.groups.map((g) => h('span', { class: `gchip ${inv ? `g${Math.max(0, l.groups.indexOf(g)) % 6}` : 'plain'}` }, g))),
+        this.betsOn() ? this.betButton(host.name, first) : null,
       );
+      first = false;
       this.labels.append(lab);
     }
-    if (inv) l.groups.forEach((g, i) => this.labels.append(h('button', { class: `padlabel g${i % 6}`, 'data-anchor': `pad:${g}`, 'data-pad': g, 'data-target': i === 0 ? 'pads' : `pad:${g}`, onclick: () => { if (this.selectedHost) this.assign(this.selectedHost, g); else this.toast('Pick a host first: click its name, or drag it onto this pad.'); }, title: `Put the picked host in ${g} (key ${i + 1})` }, h('span', { class: 'kbd' }, String(i + 1)), g)));
+  }
+
+  private betButton(name: string, first: boolean): HTMLElement {
+    const b = this.bets[name];
+    const order: (Bet | undefined)[] = [undefined, 'green', 'yellow', 'red'];
+    return h('button', { class: `bet${b ? ` ${b}` : ''}`, 'data-bet': name, 'data-target': first ? 'bets' : undefined, 'aria-label': `Your bet for ${name}: ${b ? BET_WORD[b] : 'none'}. Press to change.`, title: 'Bet on this lantern: green = already right, yellow = will change, red = will fail',
+      onclick: () => { if (this.busy) return; const nx = order[(order.indexOf(b) + 1) % order.length]; if (nx) this.bets[name] = nx; else delete this.bets[name]; sfx.tick(); this.renderLabels(); this.coachEvent('bet'); } },
+      b ? (b === 'green' ? '●' : b === 'yellow' ? '◐' : '✕') : '?');
   }
 
   private assign(host: string, group: string) {
     const x = this.hosts.find((y) => y.name === host); if (!x || this.busy) return;
-    if (!x.groups.includes(group)) { x.groups.push(group); sfx.place(); }
-    this.selectedHost = null;
+    if (x.groups.includes(group)) { this.unassign(host, group); return; }
+    x.groups.push(group); sfx.place();
     this.paintIsland();
     this.renderLabels();
-    this.renderYaml();
+    this.renderBuilder();
     this.refreshChecks();
+    this.env.island.aimBeam(host, 900);
+    (this.builder.querySelector(`[data-cell="${host}:${group}"]`) as HTMLElement | null)?.focus();
+    this.coachEvent('assign');
+  }
+  private write(host: string) {
+    if (!this.written || this.busy) return;
+    if (this.written.has(host)) this.written.delete(host); else { this.written.add(host); sfx.place(); this.env.island.aimBeam(host, 900); }
+    this.renderLabels(); this.renderBuilder();
+    (this.builder.querySelector(`[data-cell="${host}:book"]`) as HTMLElement | null)?.focus();
     this.coachEvent('assign');
   }
   private unassign(host: string, group: string) {
     const x = this.hosts.find((y) => y.name === host); if (!x || this.busy) return;
     x.groups = x.groups.filter((g) => g !== group);
     sfx.tick();
-    this.paintIsland(); this.renderLabels(); this.renderYaml(); this.refreshChecks();
+    this.paintIsland(); this.renderLabels(); this.renderBuilder(); this.refreshChecks();
+    (this.builder.querySelector(`[data-cell="${host}:${group}"]`) as HTMLElement | null)?.focus();
   }
   private paintIsland() { this.env.island.updateHosts(this.views()); }
 
@@ -373,14 +440,27 @@ export class LevelView {
   }
 
   private buildInventory(l: InventoryLevel) {
-    this.builder.append(
-      h('div', { class: 'kicker' }, 'Your inventory'),
-      h('p', { class: 'small dim' }, 'Drag each host onto a group pad, or click a host and then a pad (or press its number). A host can be in more than one group.'),
-      h('div', { class: 'grouplist' }, ...l.groups.map((g, i) => {
-        const members = this.hosts.filter((x) => x.groups.includes(g)).map((x) => x.name);
-        return h('div', { class: `grow g${i % 6}` }, h('strong', {}, g), h('span', { class: 'dim small' }, members.length ? members.join(', ') : 'empty'));
-      }), h('div', { class: 'grow' }, h('strong', {}, 'ungrouped'), h('span', { class: 'dim small' }, this.hosts.filter((x) => !x.groups.length).map((x) => x.name).join(', ') || 'empty')),
-      h('div', { class: 'grow' }, h('strong', {}, 'all'), h('span', { class: 'dim small' }, this.hosts.map((x) => x.name).join(', ')))),
+    const table = h('table', { class: 'logbook', 'data-target': 'logbook' },
+      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Host'), this.written ? h('th', { scope: 'col' }, 'In the book') : null, ...l.groups.map((g, i) => h('th', { scope: 'col', class: `g${i % 6}` }, h('span', { class: 'kbd' }, String(i + 1)), ' ', g)))),
+      h('tbody', {}, ...this.hosts.map((x) => {
+        const spec = l.hosts.find((y) => y.name === x.name);
+        return h('tr', { 'data-row': x.name, class: this.selectedHost === x.name ? 'sel' : '' },
+          h('th', { scope: 'row' }, h('span', {}, x.name), spec?.role ? h('span', { class: 'role small dim' }, ` ${spec.role}`) : null),
+          this.written ? h('td', {}, h('button', { class: `tick g0${this.written.has(x.name) ? ' on' : ''}`, role: 'checkbox', 'aria-checked': String(this.written.has(x.name)), 'data-cell': `${x.name}:book`, 'aria-label': `${x.name} written in the logbook`, onclick: () => this.write(x.name) }, this.written.has(x.name) ? '✓' : '')) : null,
+          ...l.groups.map((g, i) => {
+            const on = x.groups.includes(g);
+            return h('td', {}, h('button', { class: `tick g${i % 6}${on ? ' on' : ''}`, role: 'checkbox', 'aria-checked': String(on), 'data-cell': `${x.name}:${g}`, 'aria-label': `${x.name} in ${g}`, onfocus: () => { if (this.selectedHost !== x.name) { this.selectedHost = x.name; this.renderLabels(); } }, onclick: () => this.assign(x.name, g) }, on ? '✓' : ''));
+          }));
+      })));
+    put(this.builder,
+      h('div', { class: 'kicker' }, 'Keeper\'s logbook'),
+      h('p', { class: 'small' }, this.written ? 'Write each server in the book: click it on the island or tick it here. The lighthouse only knows the servers in this list, which Ansible calls the inventory.' : 'Tick the groups each host belongs to. A host can be in more than one. This list is what Ansible calls the inventory.'),
+      table,
+      l.aim ? h('div', { class: 'aimbox' },
+        h('div', { class: 'kicker' }, 'Aim the light'),
+        h('p', { class: 'small' }, 'Which hosts does the request want pinged? Pick the pattern; the lighthouse will reach only those.'),
+        h('div', { class: 'chips', role: 'radiogroup', 'aria-label': 'Aim pattern', 'data-target': 'aim' }, ...l.aim.map((a) => h('button', { class: `chip${this.aimAt === a ? ' on' : ''}`, role: 'radio', 'aria-checked': String(this.aimAt === a), 'data-aim': a, onclick: () => { this.aimAt = a; sfx.tick(); this.renderBuilder(); const hit = resolvePattern(a, this.hosts).map((y) => y.name); for (const y of this.hosts) this.env.island.setFace(y.name, hit.includes(y.name) ? 'wow' : 'calm'); if (hit[0]) this.env.island.aimBeam(hit[0], 1200); this.coachEvent('set'); } }, a))),
+        h('p', { class: 'small dim' }, this.aimAt ? `The light reaches: ${resolvePattern(this.aimAt, this.hosts).map((y) => y.name).join(', ') || 'no hosts'}` : 'Not aimed yet.')) : null,
     );
   }
 
@@ -655,7 +735,7 @@ export class LevelView {
       const ymid = Math.abs(y1 - y2) < 4 ? y1 + 66 : (y1 + y2) / 2;
       const d = back ? `M${x1},${y1} C${x1 + 50},${y1} ${x1 + 50},${ymid} ${(x1 + x2) / 2},${ymid} S${x2 - 50},${y2} ${x2},${y2}` : `M${x1},${y1} C${(x1 + x2) / 2},${y1} ${(x1 + x2) / 2},${y2} ${x2},${y2}`;
       const path = document.createElementNS(NS, 'path');
-      path.setAttribute('d', d); path.setAttribute('class', `link ${k.type}`); path.setAttribute('marker-end', `url(#ah-${k.type})`);
+      path.setAttribute('d', d); path.setAttribute('class', `link ${k.type}`); path.setAttribute('marker-end', `url(#ah-${k.type})`); path.setAttribute('data-path', `${k.from}>${k.to}`);
       const hit = document.createElementNS(NS, 'path');
       hit.setAttribute('d', d); hit.setAttribute('class', 'link-hit');
       hit.addEventListener('click', (e) => { e.stopPropagation(); this.linkMenu(k, (e as MouseEvent).clientX, (e as MouseEvent).clientY); });
@@ -765,9 +845,9 @@ export class LevelView {
       const show = (fmt: 'yaml' | 'ini') => { box.dataset.fmt = fmt; this.renderYaml(); };
       const fmt = box.dataset.fmt === 'ini' ? 'ini' : 'yaml';
       tabs.append(h('button', { class: `tab${fmt === 'yaml' ? ' on' : ''}`, onclick: () => show('yaml') }, 'YAML'), h('button', { class: `tab${fmt === 'ini' ? ' on' : ''}`, onclick: () => show('ini') }, 'INI'));
-      box.append(tabs, this.code(fmt === 'yaml' ? inventoryYaml(this.hosts, l.groups) : inventoryIni(this.hosts, l.groups)));
+      const inBook = this.written ? this.hosts.filter((x) => this.written!.has(x.name)) : this.hosts;
+      box.append(tabs, this.code(fmt === 'yaml' ? inventoryYaml(inBook, l.groups) : inventoryIni(inBook, l.groups)));
       box.append(h('p', { class: 'small dim' }, 'Both say the same thing. YAML is what playbooks use too.'));
-      this.buildInventoryRefresh();
     } else if (l.kind === 'adhoc') {
       box.append(this.code(this.pattern ? adhoc(this.adhocTask!, this.pattern) : 'ansible <pattern> -m …', 'cmd'));
       box.append(h('p', { class: 'small dim' }, 'The same task in a playbook:'), this.code(playbookLines([{ name: 'One task', hosts: this.pattern || '…', tasks: [{ ...this.adhocTask!, name: autoName(this.adhocTask!) }] }]).slice(1).map((x) => x.text).join('\n')));
@@ -796,7 +876,6 @@ export class LevelView {
         h('p', { class: 'small dim' }, 'Nodes with no link into them start straight away, at the same time. A failure that a Run on fail or Always run link handles leaves the workflow Successful.'));
     }
   }
-  private buildInventoryRefresh() { if (this.l.kind === 'inventory') { const g = $('.grouplist', this.builder); if (g) { const fresh = h('div'); const keep = this.builder; this.builder = fresh; this.buildInventory(this.l); this.builder = keep; g.replaceWith($('.grouplist', fresh)!); } } }
 
   private code(text: string, cls = ''): HTMLElement {
     const pre = h('pre', { class: `yaml ${cls}` });
@@ -822,13 +901,17 @@ export class LevelView {
     if (this.busy || this.done) return;
     const l = this.l;
     if (l.kind === 'adhoc' && !this.pattern) { sfx.wrong(); this.toast('First pick which hosts to work on.'); this.pulse('pattern'); return; }
-    if (l.kind === 'template' && this.jt.survey?.length) { const ans = await this.surveyPrompt(); if (!ans) return; return this.runTemplate(ans); }
+    if (l.kind === 'inventory' && !this.aimAt) { sfx.wrong(); this.toast('First aim the light: pick which hosts to ping.'); this.pulse('aim'); return; }
+    let answers: Record<string, string> = {};
+    if (l.kind === 'template' && this.jt.survey?.length) { const ans = await this.surveyPrompt(); if (!ans) return; answers = ans; }
     sfx.press();
     const btn = $('.one-button', this.el); btn?.classList.add('pressed'); setTimeout(() => btn?.classList.remove('pressed'), 300);
+    // From world 6 the button lives on a pedestal in town, and an islander presses it.
+    if ((l.kind === 'template' || l.kind === 'workflow') && store.motion) { this.busy = true; await new Promise<void>((r) => this.env.island.fest.islanderPress(r)); this.busy = false; }
     if (l.kind === 'workflow') return this.runWorkflowAll();
-    if (l.kind === 'template') return this.runTemplate({});
+    if (l.kind === 'template') return this.runTemplate(answers);
     let pb: Playbook; let ctx = {};
-    if (l.kind === 'inventory') pb = [{ name: 'ping', hosts: l.ping, gatherFacts: false, tasks: [{ id: 'ping', module: 'ping', args: {} }] }];
+    if (l.kind === 'inventory') pb = [{ name: 'ping', hosts: this.aimAt, gatherFacts: false, tasks: [{ id: 'ping', module: 'ping', args: {} }] }];
     else if (l.kind === 'adhoc') pb = [{ name: 'ad hoc', hosts: this.pattern, gatherFacts: false, tasks: [{ ...this.adhocTask! }] }];
     else {
       pb = this.pb;
@@ -836,8 +919,11 @@ export class LevelView {
       ctx = { files: l.files, templates: l.templates, groupVars: gv, roles: l.roles, check: this.check };
     }
     const before = this.hosts.map(cloneHost);
-    const r = runPlaybook(pb, this.hosts, ctx);
-    await this.playRun(r, l.kind === 'inventory' || l.kind === 'adhoc' ? 'adhoc' : 'playbook', l.kind === 'inventory' ? `ansible ${l.ping} -m ansible.builtin.ping` : l.kind === 'adhoc' ? adhoc(this.adhocTask!, this.pattern) : `ansible-playbook site.yml${this.check ? ' --check' : ''}`);
+    const w = this.written;
+    const r = runPlaybook(pb, w ? this.hosts.filter((x) => w.has(x.name)) : this.hosts, ctx);
+    if (w) r.hosts = this.hosts.map((x) => r.hosts.find((y) => y.name === x.name) ?? x);
+    if (w && !w.size) this.say('The logbook is empty, so the light has nobody to reach. Write the servers in first.');
+    await this.playRun(r, l.kind === 'inventory' || l.kind === 'adhoc' ? 'adhoc' : 'playbook', l.kind === 'inventory' ? `ansible ${this.aimAt} -m ansible.builtin.ping` : l.kind === 'adhoc' ? adhoc(this.adhocTask!, this.pattern) : `ansible-playbook site.yml${this.check ? ' --check' : ''}`);
     this.hosts = r.hosts;
     this.runs++;
     this.afterRun(r, before);
@@ -861,14 +947,16 @@ export class LevelView {
     this.busy = true; this.skip = !store.motion;
     this.el.classList.add('running');
     clear(this.consoleEl);
-    this.log([h('span', { class: 'prompt' }, '$ '), cmd]);
+    const raw = this.logOpen();
+    if (raw) this.log([h('span', { class: 'prompt' }, '$ '), cmd]);
     this.env.island.resetStatus(this.views());
     const ev = r.events;
     for (let i = 0; i < ev.length; i++) {
       const e = ev[i];
-      if (e.kind === 'play') { if (style === 'playbook') this.log([`\nPLAY [${e.play}] `, h('span', { class: 'dim' }, '*'.repeat(30))]); continue; }
-      if (e.kind === 'noHosts') { this.log([h('span', { class: 'st-skipped' }, `[WARNING]: ${e.msg}`)]); continue; }
+      if (e.kind === 'play') { if (style === 'playbook' && raw) this.log([`\nPLAY [${e.play}] `, h('span', { class: 'dim' }, '*'.repeat(30))]); continue; }
+      if (e.kind === 'noHosts') { this.log([h('span', { class: 'st-skipped' }, raw ? `[WARNING]: ${e.msg}` : 'No host matched, so nothing ran.')]); continue; }
       if (e.kind === 'recap') {
+        if (!raw) { this.plainSummary(r); continue; }
         if (style === 'playbook') { this.log([`\nPLAY RECAP `, h('span', { class: 'dim' }, '*'.repeat(30))]); for (const ln of recapLines(r.recap)) this.log(this.recapLine(ln)); }
         continue;
       }
@@ -877,13 +965,16 @@ export class LevelView {
         while (ev[i + 1]?.kind === 'result') results.push(ev[++i]);
         const t = this.findTask(e);
         this.runningTask = t; if (t && this.l.kind === 'playbook') { this.renderYaml(); this.markRunning(t); }
-        if (style === 'playbook') this.log([`\n${e.task!.startsWith('RUNNING HANDLER') ? e.task : `TASK [${e.task}]`} `, h('span', { class: 'dim' }, '*'.repeat(20))]);
+        const facts = e.index === -1;
+        if (style === 'playbook' && raw) this.log([`\n${e.task!.startsWith('RUNNING HANDLER') ? e.task : `TASK [${e.task}]`} `, h('span', { class: 'dim' }, '*'.repeat(20))]);
+        else if (!raw && !facts && style === 'playbook') this.log([h('strong', {}, `\n${e.task!.startsWith('RUNNING HANDLER') ? `Handler: ${e.task!.replace(/^RUNNING HANDLER \[(.*)\]$/, '$1')}` : e.task}`)]);
         await this.flyTo(results.map((x) => x.host!), (name) => {
           const res = results.find((x) => x.host === name)!;
           this.env.island.showStatus(name, res.status!);
           (sfx[res.status === 'unreachable' ? 'failed' : res.status!] ?? sfx.ok)();
         });
-        for (const res of results) this.log(...this.resultLines(res, style, e.index === -1));
+        if (raw) for (const res of results) this.log(...this.resultLines(res, style, facts));
+        else if (!facts) for (const res of results) this.log(this.plainLine(res, l0kind(this.l)));
         await this.pause(160);
       }
     }
@@ -891,6 +982,26 @@ export class LevelView {
     if (this.l.kind === 'playbook') { this.renderYaml(); this.markRunning(null); }
     this.el.classList.remove('running');
     this.busy = false;
+  }
+
+  /** One host's result in plain words (before the keeper's log is unlocked). */
+  private plainLine(e: RunEvent, kind: string): (string | HTMLElement)[] {
+    const s = e.status!, n = e.host!;
+    const txt: Record<Status, string> = {
+      ok: kind === 'inventory' || /ping/i.test(e.task ?? '') ? 'answered the light' : 'was already right, nothing to do',
+      changed: 'was not right, so Ansible changed it',
+      failed: `failed: ${plain(e.msg ?? '')}`,
+      unreachable: `could not be reached: ${plain(e.msg ?? '')}`,
+      skipped: 'skipped: the condition said no',
+    };
+    const icon: Record<Status, string> = { ok: '✓', changed: '✎', failed: '✗', unreachable: '✗', skipped: '–' };
+    return [h('span', { class: `st-${s}` }, `  ${icon[s]} ${n} `), txt[s]];
+  }
+  private plainSummary(r: RunResult) {
+    const v = Object.values(r.recap);
+    const sum = (k: 'ok' | 'changed' | 'failed' | 'unreachable') => v.reduce((a, x) => a + (x[k] ?? 0), 0);
+    const bad = sum('failed') + sum('unreachable');
+    this.log([h('span', { class: bad ? 'st-failed' : sum('changed') ? 'st-changed' : 'st-ok' }, `\n${bad ? `${bad} problem${bad > 1 ? 's' : ''}` : 'No problems'}; ${sum('changed')} change${sum('changed') === 1 ? '' : 's'} made.`)]);
   }
 
   private findTask(e: RunEvent): string | null {
@@ -988,6 +1099,8 @@ export class LevelView {
         const ids = Object.keys(r.wave).filter((id) => r.wave[id] === w);
         for (const id of ids) this.nodeState[id] = 'running';
         this.renderBoard();
+        // An orb rolls along each rail that fired into this wave.
+        await this.orbs(this.links.filter((k) => ids.includes(k.to) && r.result[k.from] && r.result[k.from] !== 'notRun'));
         await this.pause(380);
         for (const id of ids) { this.nodeState[id] = r.result[id]; const res = r.result[id]; (res === 'successful' ? sfx.ok : sfx.failed)(); this.log([h('span', { class: res === 'successful' ? 'st-ok' : res === 'denied' ? 'st-unreachable' : 'st-failed' }, `  ${RESULT_LABEL[res].padEnd(11)} ${this.nodeLabel(id)}`)]); }
         this.renderBoard();
@@ -1005,22 +1118,51 @@ export class LevelView {
     this.coachEvent('run');
     this.finish();
   }
+  private orbs(links: WLink[]): Promise<void> {
+    const svg = this.boardEl?.querySelector('svg'); if (!svg || !links.length || this.skip) return Promise.resolve();
+    const NS = 'http://www.w3.org/2000/svg';
+    const balls = links.map((k) => { const path = svg.querySelector(`[data-path="${k.from}>${k.to}"]`) as SVGPathElement | null; const c = document.createElementNS(NS, 'circle'); c.setAttribute('r', '7'); c.setAttribute('class', `orb ${k.type}`); svg.append(c); return { c, path }; });
+    const t0 = performance.now(), dur = 520;
+    return new Promise((res) => {
+      const step = (t: number) => {
+        const k = Math.min(1, (t - t0) / dur);
+        for (const b of balls) { if (!b.path) continue; const L = b.path.getTotalLength(); const p = b.path.getPointAtLength(L * k); b.c.setAttribute('cx', String(p.x)); b.c.setAttribute('cy', String(p.y)); }
+        if (k < 1) requestAnimationFrame(step); else { for (const b of balls) b.c.remove(); res(); }
+      };
+      requestAnimationFrame(step);
+    });
+  }
   private nodeLabel(id: string) { return (this.l as WorkflowLevel).nodes.find((n) => n.id === id)?.label ?? id; }
 
   // ------------------------------------------------------------------ results
   private afterRun(r: RunResult, before: HostState[], jobOk = true) {
-    const l = this.l as Exclude<Level, WorkflowLevel>;
+    const l = this.l as Exclude<HostLevel, WorkflowLevel>;
     this.paintIsland();
+    this.settleBets(r);
+    // A power flicker restarts every host: services that were not enabled at boot stay off.
+    if (l.kind !== 'inventory' && l.kind !== 'template' && l.event === 'flicker' && allMet(checkGoals(l.goals, this.hosts)) && !Object.values(r.recap).some((x) => x.failed)) {
+      this.env.island.flicker();
+      let lost = 0;
+      for (const x of this.hosts) for (const [, v] of x.services) if (v.running && !v.enabled) { v.running = false; lost++; }
+      this.paintIsland();
+      this.log([h('span', { class: lost ? 'st-failed' : 'st-ok' }, lost ? `\n⚡ The power flickered and every host restarted. ${lost} service${lost > 1 ? 's' : ''} did not come back: they were running, but not enabled at boot.` : '\n⚡ The power flickered and every host restarted. Everything came back, because it was enabled at boot.')]);
+      if (lost) this.say('The power flickered and the lanterns went dark. A service that is running but not enabled does not start again after a restart. Set enabled to true and run again.');
+    }
     this.refreshChecks();
     const failed = Object.values(r.recap).some((x) => x.failed);
     const met = allMet(this.lastChecks);
     let ok = met && jobOk;
+    if (l.kind === 'inventory' && ok) {
+      const want = resolvePattern(l.ping, this.hosts).map((x) => x.name).sort().join();
+      const got = resolvePattern(this.aimAt, this.hosts).map((x) => x.name).sort().join();
+      if (want !== got) { ok = false; this.say(`The light reached ${got.split(',').join(', ') || 'no hosts'}, but the request was for ${want.split(',').join(', ')}. Aim it again.`); }
+    }
     if (l.kind === 'adhoc' || l.kind === 'playbook') ok = ok && !failed;
-    if (l.kind === 'playbook' && l.requireCheck && !this.check) { ok = false; if (met) this.say('The goals are met, but this ticket asked you not to change anything. Reset the hosts, turn on Check and run again.'); }
+    if (l.kind === 'playbook' && l.requireCheck && !this.check) { ok = false; if (met) this.say('The goals are met, but this request asked you not to change anything. Reset the hosts, turn on Check and run again.'); }
     if (l.kind === 'playbook' && l.requireIdempotent && ok) {
       const again = runPlaybook(this.pb, this.hosts, { files: l.files, templates: l.templates, groupVars: l.groupVarChoices ? this.gv : l.groupVars, roles: l.roles });
       const ch = again.events.filter((e) => e.kind === 'result' && e.status === 'changed');
-      if (ch.length) { ok = false; this.say(`It works, but run it again and "${ch[0].task}" changes things again. The ticket needs a playbook that is safe to run twice: pick a module that checks first.`); }
+      if (ch.length) { ok = false; this.say(`It works, but run it again and "${ch[0].task}" changes things again. The request needs a playbook that is safe to run twice: pick a module that checks first.`); }
     }
     if (failed || !jobOk) this.failedRuns++;
     if (!ok && !failed && !met && this.runs > 0) {
@@ -1033,12 +1175,31 @@ export class LevelView {
     if (ok) setTimeout(() => this.finish(), this.skip ? 100 : 700);
   }
 
+  /** Compares each bet with the lantern the run lit, and pays out. */
+  private settleBets(r: RunResult) {
+    const names = Object.keys(this.bets);
+    if (!names.length) return;
+    let right = 0;
+    const lines: string[] = [];
+    for (const n of names) {
+      const got = lanternOf(r.events, n);
+      if (got === this.bets[n]) right++;
+      else lines.push(`${n}: you said ${BET_WORD[this.bets[n]]}, it was ${BET_WORD[got]}`);
+    }
+    const coins = right * 2;
+    if (coins) { store.addCoins(coins); this.paintCoins(); }
+    this.log([h('span', { class: right === names.length ? 'st-ok' : 'st-changed' }, `\nBets: ${right} of ${names.length} right${coins ? ` (+${coins} coins)` : ''}.`)], ...lines.map((x) => [h('span', { class: 'dim' }, `  ${x}`)]));
+    (right === names.length ? sfx.right : sfx.tick)();
+    this.bets = {};
+    this.renderLabels();
+  }
+
   private async finish() {
     if (this.done) return;
     this.done = true;
     const l = this.l;
     if (l.after && !(await this.askAfter(l.after))) { this.done = false; return; }
-    const crit: [string, boolean][] = [['Ticket done', true]];
+    const crit: [string, boolean][] = [['Request done', true]];
     if (l.kind === 'playbook') {
       const tasks = this.pb.reduce((n, p) => n + p.tasks.length, 0);
       let clean = tasks <= l.par;
@@ -1054,7 +1215,7 @@ export class LevelView {
 
   private askAfter(qn: Question): Promise<boolean> {
     return new Promise((res) => {
-      const box = h('div', { class: 'quiz one' }, h('div', { class: 'kicker' }, 'One question before you close the ticket'), h('h3', {}, qn.q), qn.yaml ? this.code(qn.yaml) : null);
+      const box = h('div', { class: 'quiz one' }, h('div', { class: 'kicker' }, 'One question before you close the request'), h('h3', {}, qn.q), qn.yaml ? this.code(qn.yaml) : null);
       const fb = h('p', { class: 'feedback', 'aria-live': 'polite' });
       const choices = h('div', { class: 'choices' }, ...qn.choices.map((c, i) => h('button', { class: 'btn choice', 'data-choice': String(i), onclick: (e: Event) => {
         if (i === qn.answer) { sfx.right(); (e.target as HTMLElement).classList.add('right'); fb.textContent = `Right. ${qn.why}`; setTimeout(() => { close(); res(true); }, store.motion ? 1400 : 300); }
@@ -1080,7 +1241,7 @@ export class LevelView {
   private computedHint(): string {
     const l = this.l;
     switch (l.kind) {
-      case 'inventory': { const wrong = this.hosts.find((x) => (l.solution[x.name] ?? []).slice().sort().join() !== [...x.groups].sort().join()); return wrong ? `${wrong.name} belongs in ${l.solution[wrong.name].join(' and ')}.` : 'Every host is placed. Press the button.'; }
+      case 'inventory': { const wrong = this.hosts.find((x) => (l.solution[x.name] ?? []).slice().sort().join() !== [...x.groups].sort().join()); if (wrong) return `${wrong.name} belongs in ${(l.solution[wrong.name] ?? []).join(' and ') || 'no group'}.`; return l.aim ? `Aim the light at ${l.ping}, then press Ping.` : 'Every host is placed. Press Ping.'; }
       case 'adhoc': return `Work on ${l.solution.pattern}, with ${fqcn(l.solution.task.module)} ${Object.entries(l.solution.task.args).map(([k, v]) => `${k}=${v}`).join(' ')}${l.solution.task.become ? ' and become on' : ''}.`;
       case 'playbook': { const s = l.solution; return `One answer: ${s.map((p, i) => `${s.length > 1 ? `play ${i + 1} on ${p.hosts}: ` : ''}${[...(p.roles ?? []).map((r) => `role ${r}`), ...p.tasks.map((t) => `${autoName(t)}${t.when ? ' (with a when)' : ''}${t.loop ? ' (with a loop)' : ''}${t.notify ? ` (notify ${t.notify})` : ''}`)].join(', then ') || 'no tasks'}${p.handlers?.length ? `; handler: ${p.handlers.map((x) => x.name ?? autoName(x)).join(', ')}` : ''}`).join('. ')}.`; }
       case 'template': { const f = (Object.keys(l.solution) as (keyof JobTemplate)[]).find((k) => JSON.stringify(this.jt[k]) !== JSON.stringify(l.solution[k])); return f ? `Look at ${SOCKET_NAME[f] ?? f}: try ${f === 'survey' ? `the variable name ${l.solution.survey?.[0].variable}` : String(l.solution[f])}.` : 'Everything looks right. Launch it.'; }
@@ -1099,25 +1260,27 @@ export class LevelView {
     for (const x of this.el.querySelectorAll('.pulse')) x.classList.remove('pulse');
     const step = this.coach[this.coachAt];
     if (!step) return;
-    const box = h('div', { class: 'coach', role: 'status' },
-      h('div', { class: 'coach-step' }, `Step ${this.coachAt + 1} of ${this.coach.length}`),
+    const box = h('div', { class: 'coach beam-bubble', role: 'status' },
+      h('div', { class: 'coach-step' }, h('span', { class: 'beam-face', 'aria-hidden': 'true' }, '◉'), h('strong', {}, 'Beam'), h('span', { class: 'dim small' }, ` · ${this.coachAt + 1} of ${this.coach.length}`)),
       h('p', {}, ...this.withTerms(step.text)),
       step.expect === 'next' || !step.expect ? h('button', { class: 'btn primary', onclick: () => this.advanceCoach() }, 'Next') : h('button', { class: 'btn tiny ghost', onclick: () => { this.coach = []; this.renderCoach(); } }, 'Hide the guide'));
     this.el.append(box);
     if (step.target) this.pulse(step.target);
   }
   private pulse(target: string) {
-    const t = target === 'pads' ? '[data-target="pads"]' : `[data-target="${target}"]`;
+    const t = `[data-target="${target}"]`;
     const el = this.el.querySelector(t) ?? (target.startsWith('host:') ? this.el.querySelector(`[data-anchor="${target}"]`) : null);
     el?.classList.add('pulse');
     if (target === 'tray') this.builder.querySelector('.card:not([disabled])')?.classList.add('pulse');
+    if (target === 'log' || target === 'report') this.consoleEl.classList.add('pulse');
+    if (target === 'flip' && !el) $('.flip', this.el)?.classList.add('pulse');
   }
   private placeCoach() { /* the pulse classes follow their elements; nothing to move */ }
   private advanceCoach() { this.coachAt++; sfx.tick(); this.renderCoach(); }
   private coachEvent(kind: CoachStep['expect']) {
     const step = this.coach[this.coachAt];
     if (!step || step.expect !== kind) return;
-    if (kind === 'assign' && this.coach[this.coachAt + 1]?.expect !== 'assign' && this.hosts.some((x) => !x.groups.length)) return;
+    if (kind === 'assign' && this.coach[this.coachAt + 1]?.expect !== 'assign' && (this.written ? this.written.size < this.hosts.length : this.hosts.some((x) => !x.groups.length))) return;
     this.advanceCoach();
   }
 
@@ -1150,19 +1313,27 @@ export class LevelView {
     if ((e.key === ' ' && !btnFocused) || e.key === 'r' || e.key === 'R') { e.preventDefault(); void this.go(); return true; }
     if (e.key === 'h' || e.key === 'H') { this.hint(); return true; }
     if ((e.key === 'z' || e.key === 'Z') && this.l.kind === 'playbook') { this.undo(); return true; }
+    if ((e.key === 'f' || e.key === 'F') && this.l.kind !== 'workflow') { this.flip(); return true; }
     if (this.l.kind === 'inventory' && /^[1-9]$/.test(e.key) && this.selectedHost) { const g = this.l.groups[+e.key - 1]; if (g) { this.assign(this.selectedHost, g); return true; } }
+    if (this.l.kind === 'inventory' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { const i = this.hosts.findIndex((x) => x.name === this.selectedHost); const n = this.hosts[Math.max(0, Math.min(this.hosts.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]; if (n) { this.selectedHost = n.name; this.renderLabels(); this.renderBuilder(); this.env.island.aimBeam(n.name, 700); } return true; }
     return false;
   }
 
   /** For tests: what the level is doing right now. */
   state() {
     return { id: this.l.id, kind: this.l.kind, busy: this.busy, done: this.done, runs: this.runs, coach: this.coach[this.coachAt] ?? null, coachAt: this.coachAt,
-      pb: this.pb, links: this.links, jt: this.jt, pattern: this.pattern, groups: Object.fromEntries(this.hosts.map((x) => [x.name, [...x.groups]])), goals: this.lastChecks.map((c) => ({ host: c.host, ok: c.ok })) };
+      pb: this.pb, links: this.links, jt: this.jt, pattern: this.pattern, aim: this.aimAt, written: this.written ? [...this.written] : null, bets: { ...this.bets }, log: this.logOpen(), groups: Object.fromEntries(this.hosts.map((x) => [x.name, [...x.groups]])), goals: this.lastChecks.map((c) => ({ host: c.host, ok: c.ok })) };
   }
   /** For tests and the hint: the level's own answer, applied through the same state the UI edits. */
   applySolution() {
     const l = this.l;
-    if (l.kind === 'inventory') { for (const x of this.hosts) x.groups = [...(l.solution[x.name] ?? [])]; this.paintIsland(); this.renderLabels(); }
+    if (l.kind === 'inventory') {
+      if (this.written) this.written = new Set(this.hosts.map((x) => x.name));
+      for (const x of this.hosts) x.groups = [...(l.solution[x.name] ?? [])];
+      const want = resolvePattern(l.ping, this.hosts).map((x) => x.name).sort().join();
+      this.aimAt = l.aim ? l.aim.find((a) => resolvePattern(a, this.hosts).map((x) => x.name).sort().join() === want) ?? l.ping : l.ping;
+      this.paintIsland(); this.renderLabels();
+    }
     else if (l.kind === 'adhoc') { this.pattern = l.solution.pattern; this.adhocCard = Math.max(0, l.cards.findIndex((c) => c.module === l.solution.task.module)); this.adhocTask = { ...l.solution.task, args: { ...l.solution.task.args } }; }
     else if (l.kind === 'playbook') { this.pb = clonePb(l.solution); const all = [...l.cards, ...(l.handlerCards ?? [])]; for (const p of this.pb) for (const t of [...p.tasks, ...(p.handlers ?? [])]) this.cardOf.set(t.id, all.find((c) => c.module === t.module) ?? this.fixedCard(t)); if (l.groupVarChoices && l.groupVars) this.gv = JSON.parse(JSON.stringify(l.groupVars)); if (l.requireCheck) this.check = true; this.hosts = startHosts(l); }
     else if (l.kind === 'template') this.jt = JSON.parse(JSON.stringify(l.solution)) as JobTemplate;
@@ -1175,6 +1346,7 @@ export class LevelView {
     this.el.remove();
     $('.linkmenu')?.remove();
     this.env.island.onDrop = null; this.env.island.onPick = null; this.env.island.dragHosts = false;
+    const f = this.env.island.fest; f.crowd = 0; f.serves = null; f.onCoin = null; f.clearVisitors(); f.setPedestal(false);
     this.env.island.setOverlay(null);
   }
 }

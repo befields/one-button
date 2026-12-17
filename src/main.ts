@@ -1,8 +1,10 @@
-// One Button: the app. Title, mode choice, the map of worlds, Learn tours, checkpoints, the Expert
-// exam, the Terms book and settings. Tickets themselves live in ui/level.ts.
+// One Button: the app. Title, mode choice, the map of the Lantern Isles, Learn tours, storms
+// (checkpoints), the finale and Festival Night, the Harbour master exam, the Terms book and settings.
+// Requests themselves live in ui/level.ts (Ansible work) and ui/side.ts (by hand, and drills).
 import './ui/style.css';
 import { Island, type HostView } from './render/island.ts';
-import { LevelView } from './ui/level.ts';
+import { LevelView, type HostLevel } from './ui/level.ts';
+import { ManualView, DrillView, type GameView } from './ui/side.ts';
 import { LEVELS, byId, worldLevels, checkpointOf } from './content/levels.ts';
 import { CHECKPOINTS, EXPERT } from './content/checks.ts';
 import { WORLDS, TERMS, LESSONS, EXPERT_INTRO } from './content/teach.ts';
@@ -20,9 +22,11 @@ let island: Island | null = null;
 try { island = new Island(canvas); canvas.style.display = 'block'; } catch { /* no WebGL: the game still works with a plain background */ }
 const isl = island ?? stubIsland();
 let screen: Screen = 'title';
-let view: LevelView | null = null;
+let view: GameView | null = null;
 let lessonKey: ((e: KeyboardEvent) => boolean) | null = null;
-let openWorld = 1;
+let openWorld = 0;
+const worldOf = (n: number) => WORLDS.find((w) => w.n === n) ?? WORLDS[0];
+const LAST = Math.max(...WORLDS.map((w) => w.n));
 
 function applySettings() {
   document.documentElement.classList.toggle('light', store.theme === 'light');
@@ -40,7 +44,7 @@ const levelOpen = (l: Level) => {
   const ls = worldLevels(l.world); const i = ls.indexOf(l);
   return i <= 0 || store.solved(ls[i - 1].id);
 };
-const worldOpen = (w: number) => expert() || w === 1 || checkpointDone(w - 1);
+const worldOpen = (w: number): boolean => expert() || w === 0 || (checkpointOf(w - 1) ? checkpointDone(w - 1) : worldDone(w - 1));
 const checkpointDone = (w: number) => { const c = checkpointOf(w); return !c || (store.quizPassed(w) && store.solved(c.final)); };
 const worldDone = (w: number) => worldLevels(w).every((l) => store.solved(l.id));
 
@@ -51,7 +55,13 @@ function go(s: Screen) {
   for (const x of document.querySelectorAll('.veil, .linkmenu, .toast')) x.remove();
   isl.setInsets(0, 0, 0, 0);
   isl.setOverlay(null);
+  isl.setStorm(false);
+  isl.setView('island');
+  isl.fest.lightShow(0);
+  isl.fest.setIsles(0);
 }
+/** Nights left before Festival Night: one per world not yet finished. */
+const nightsLeft = () => WORLDS.filter((w) => w.n > 0 && !(worldDone(w.n) && checkpointDone(w.n))).length;
 
 // ------------------------------------------------------------------ title and mode
 function title() {
@@ -63,7 +73,7 @@ function title() {
     h('div', { class: 'title-block' },
       h('div', { class: 'kicker' }, 'A game about Ansible Automation Platform'),
       h('h1', { class: 'big' }, 'One Button'),
-      h('p', { class: 'lede' }, 'You look after the servers of a small outdoor shop on an island. Write the steps once, press one button, and every server does the work.'),
+      h('p', { class: 'lede' }, 'The Starlight Festival comes to the Lantern Isles in eight nights. You are the new lighthouse keeper, and every stall, ferry and light runs on a server. Keep them all lit, from one button.'),
       h('button', { class: 'one-button hero', onclick: start, 'aria-label': 'Start (Enter)' }, h('span', { class: 'ob-ring' }), h('span', { class: 'ob-label' }, 'Start')),
       h('p', { class: 'small dim' }, 'Press the button or Enter. Mouse, touch and keyboard all work.'),
     ),
@@ -79,10 +89,10 @@ function modePick() {
     h('h2', {}, 'How well do you know Ansible?'),
     h('div', { class: 'mode-cards' },
       h('button', { class: 'mode-card rec', onclick: () => pick('new'), 'data-mode': 'new' },
-        h('span', { class: 'tag' }, 'Recommended'), h('strong', {}, 'I am new to Ansible'),
-        h('span', {}, 'Every word is explained before you need it. Short tours, a guide on the first ticket of each world, and a checkpoint before you move on.')),
+        h('span', { class: 'tag' }, 'Recommended'), h('strong', {}, 'New keeper'), h('span', { class: 'dim small' }, 'I am new to Ansible'),
+        h('span', {}, 'Beam, the lighthouse robot, shows you every idea before you need it. Short tours, a guide on the first request of each night, and a storm to weather before you move on.')),
       h('button', { class: 'mode-card', onclick: () => pick('expert'), 'data-mode': 'expert' },
-        h('strong', {}, 'I know Ansible'),
+        h('strong', {}, 'Harbour master'), h('span', { class: 'dim small' }, 'I know Ansible'),
         h('span', {}, EXPERT_INTRO))),
     h('p', { class: 'small dim' }, 'You can switch at any time in Settings.'))));
 }
@@ -91,13 +101,19 @@ function modePick() {
 function map(focusWorld?: number) {
   go('map');
   isl.setHosts(fleet(6), []); isl.drift = true;
-  if (focusWorld) openWorld = focusWorld;
-  else { const next = WORLDS.find((w) => worldOpen(w.n) && !(worldDone(w.n) && checkpointDone(w.n))); openWorld = next?.n ?? 8; }
+  if (focusWorld !== undefined) openWorld = focusWorld;
+  else { const next = WORLDS.find((w) => worldOpen(w.n) && !(worldDone(w.n) && checkpointDone(w.n))); openWorld = next?.n ?? LAST; }
+  const reached = WORLDS.filter((w) => w.n > 0 && worldOpen(w.n)).length;
+  isl.fest.setIsles(reached, WORLDS.filter((w) => w.n > 0).map((w) => w.name));
+  isl.setView('map');
   const total = store.totalStars(), max = (LEVELS.length) * 3;
+  const nights = nightsLeft();
   const head = h('header', { class: 'hud map-hud' },
     createLogo(store.theme === 'light' ? 'standard' : 'reverse'),
-    h('div', { class: 'hud-title' }, h('strong', {}, 'One Button'), h('span', { class: 'tag' }, expert() ? 'Expert' : 'New to Ansible')),
+    h('div', { class: 'hud-title' }, h('strong', {}, 'One Button'), h('span', { class: 'tag' }, expert() ? 'Harbour master' : 'New keeper')),
     h('div', { class: 'spacer' }),
+    h('span', { class: 'nights', 'aria-label': 'Nights until Festival Night' }, nights ? `☾ ${nights} night${nights > 1 ? 's' : ''} to Festival Night` : '✦ Festival Night'),
+    h('span', { class: 'coins', title: 'Festival takings' }, `● ${store.coins}`),
     h('span', { class: 'stars small', 'aria-label': `${total} of ${max} stars` }, `★ ${total} / ${max}`),
     h('button', { class: 'btn ghost', onclick: () => terms() }, 'Terms'),
     h('button', { class: 'btn ghost', onclick: settings }, 'Settings'));
@@ -105,7 +121,7 @@ function map(focusWorld?: number) {
     const open = worldOpen(w.n), done = worldDone(w.n) && checkpointDone(w.n);
     const stars = worldLevels(w.n).reduce((n, l) => n + store.stars(l.id), 0);
     return h('button', { class: `world${open ? '' : ' locked'}${done ? ' done' : ''}${w.n === openWorld ? ' on' : ''}`, 'data-world': String(w.n), 'aria-pressed': String(w.n === openWorld), onclick: () => { openWorld = w.n; sfx.tick(); map(w.n); } },
-      h('span', { class: 'wn' }, open ? String(w.n) : '🔒'), h('span', { class: 'wname' }, w.name), h('span', { class: 'small dim' }, w.tagline),
+      h('span', { class: 'wn' }, open ? (w.n === 0 ? 'P' : String(w.n)) : '🔒'), h('span', { class: 'wname' }, w.name), h('span', { class: 'small dim' }, w.night),
       h('span', { class: 'small stars' }, done ? '✓ ' : '', `★ ${stars}/${worldLevels(w.n).length * 3}`));
   }));
   ui.append(h('div', { class: 'page map' }, head, worlds, worldPanel(openWorld)));
@@ -113,16 +129,16 @@ function map(focusWorld?: number) {
 }
 
 function worldPanel(n: number): HTMLElement {
-  const w = WORLDS[n - 1];
+  const w = worldOf(n);
   const open = worldOpen(n);
   const lesson = LESSONS.find((x) => x.world === n);
   const cp = checkpointOf(n);
   const ls = worldLevels(n);
   const panel = h('section', { class: 'world-panel', 'aria-label': `World ${n}: ${w.name}` },
-    h('div', { class: 'wp-head' }, h('span', { class: 'kicker' }, `World ${n} · ${w.team} team`), h('h2', {}, w.name), h('p', { class: 'dim' }, w.tagline)),
+    h('div', { class: 'wp-head' }, h('span', { class: 'kicker' }, `${w.night} · ${w.team}`), h('h2', {}, w.name), h('p', { class: 'dim' }, w.tagline)),
   );
-  if (!open) { panel.append(h('p', {}, `Finish the World ${n - 1} checkpoint to open this world.`)); return panel; }
-  panel.append(h('div', { class: 'learn' }, h('div', { class: 'kicker' }, 'In this world you will'), h('ul', {}, ...w.learn.map((x) => h('li', {}, x)))));
+  if (!open) { panel.append(h('p', {}, checkpointOf(n - 1) ? `Weather the storm at the end of ${worldOf(n - 1).name} to sail here.` : `Finish ${worldOf(n - 1).name} to sail here.`)); return panel; }
+  panel.append(h('div', { class: 'learn' }, h('div', { class: 'kicker' }, n === 0 ? 'Tonight you will' : 'On this night you will'), h('ul', {}, ...w.learn.map((x) => h('li', {}, x)))));
   const steps = h('ol', { class: 'steps' });
   if (lesson) steps.append(h('li', {}, h('button', { class: `step lesson${store.toured(n) ? ' done' : ''}`, 'data-lesson': String(n), onclick: () => tour(lesson) }, h('span', { class: 'si' }, '📖'), h('span', {}, h('strong', {}, `Learn: ${lesson.title}`), h('br', {}), h('span', { class: 'small dim' }, `${lesson.steps.length} short cards. ${store.toured(n) ? 'Seen: open it again any time.' : 'Start here.'}`)))));
   for (const l of ls) {
@@ -136,27 +152,56 @@ function worldPanel(n: number): HTMLElement {
     const ready = expert() || worldDone(n);
     const passed = store.quizPassed(n), finalDone = store.solved(cp.final);
     steps.append(h('li', {}, h('button', { class: `step check${passed && finalDone ? ' done' : ''}`, disabled: !ready, 'data-checkpoint': String(n), onclick: () => quiz(n) },
-      h('span', { class: 'si' }, '✓'), h('span', {}, h('strong', {}, 'Checkpoint'), h('br', {}), h('span', { class: 'small dim' }, ready ? `${cp.questions.length} questions, then one ticket with no hints.` : 'Finish every ticket in this world first.')))));
+      h('span', { class: 'si' }, '⛈'), h('span', {}, h('strong', {}, 'The storm'), h('br', {}), h('span', { class: 'small dim' }, ready ? '3 quick questions against the wind, then one request with no hints.' : 'Finish every request on this night first.')))));
   }
   panel.append(steps);
-  if (expert() && n === 8) panel.append(h('button', { class: 'btn primary', 'data-expert-exam': '1', onclick: expertExam }, `Take the Expert exam (${EXPERT.length} questions)${store.expertBest ? ` · best ${store.expertBest}/${EXPERT.length}` : ''}`));
-  else if (expert()) panel.append(h('p', { class: 'small dim' }, 'The Expert exam is in World 8.'));
+  if (expert() && n === LAST) panel.append(h('button', { class: 'btn primary', 'data-expert-exam': '1', onclick: expertExam }, `Take the Harbour master exam (${EXPERT.length} questions)${store.expertBest ? ` · best ${store.expertBest}/${EXPERT.length}` : ''}`));
+  else if (expert()) panel.append(h('p', { class: 'small dim' }, `The Harbour master exam is on ${worldOf(LAST).name}.`));
   return panel;
 }
-const kindWord = (l: Level) => ({ inventory: 'Inventory', adhoc: 'Ad hoc command', playbook: 'Playbook', template: 'Job template', workflow: 'Workflow' })[l.kind];
+const kindWord = (l: Level) => ({ inventory: 'Inventory', adhoc: 'Ad hoc command', playbook: 'Playbook', template: 'Job template', workflow: 'Workflow', manual: 'By hand', drill: 'Quick drill' })[l.kind];
 
 function fleet(n: number): HostView[] { return Array.from({ length: n }, (_, i) => ({ name: i < n - 2 ? `web${i + 1}` : `db${i - n + 3}`, groups: [i < n - 2 ? 'webservers' : 'dbservers'] })); }
 
 // ------------------------------------------------------------------ tickets
-function startLevel(l: Level, final = false) {
+function startLevel(l: Level, final = false, actDone = false) {
   if (!expert() && !final && !store.toured(l.world) && worldLevels(l.world)[0] === l) { const ls = LESSONS.find((x) => x.world === l.world); if (ls) return tour(ls, l); }
+  if (l.id === 'F' && !actDone) return finaleIntro(l);
   go('level');
-  view = new LevelView(l, {
+  if (final) isl.setStorm(true);
+  const env = {
     island: isl, root: ui, expert: expert(), final,
     exit: () => map(l.world),
-    openTerms: (t) => terms(t),
-    won: (stars, crit) => { store.setStars(l.id, stars); winCard(l, stars, crit, final); },
-  });
+    openTerms: (t?: string) => terms(t),
+    won: (stars: number, crit: [string, boolean][]) => { store.setStars(l.id, stars); if (l.id === 'F') festivalNight(stars); else winCard(l, stars, crit, final); },
+  };
+  view = l.kind === 'manual' ? new ManualView(l, env) : l.kind === 'drill' ? new DrillView(l, env) : new LevelView(l as HostLevel, env);
+}
+
+/** The finale, act one: the story so far, and what Festival Night needs. */
+function finaleIntro(l: Level) {
+  go('lesson');
+  isl.setHosts(fleet(8), []); isl.drift = true;
+  overlay(h('div', { class: 'finale' },
+    h('div', { class: 'kicker' }, 'Festival Night · Act 1 of 3'),
+    h('h2', {}, 'The last evening'),
+    h('p', {}, 'The ferries are full and the lanterns are hung. Tonight one workflow runs the whole festival: it pulls the latest playbooks, sets up every stall, opens the gates, and lights the show.'),
+    h('p', {}, 'Act 2: build the workflow, then watch it run through every way the night could go: a stall that fails, a gate that is not approved, a storm on the ferry line. Act 3: the light show. The better your workflow, the brighter it shines.'),
+    h('div', { class: 'row end' }, h('button', { class: 'btn ghost', onclick: () => map(l.world) }, 'Not yet'), h('button', { class: 'btn primary', 'data-finale-start': '1', onclick: () => startLevel(l, false, true) }, 'Begin Act 2'))));
+}
+
+/** Act three: the light show, as grand as the stars earned across the game. */
+function festivalNight(stars: number) {
+  go('end');
+  isl.setHosts(fleet(8), []); isl.drift = true;
+  const share = LEVELS.length ? store.totalStars() / (LEVELS.length * 3) : 1;
+  isl.fest.lightShow(Math.max(0.35, Math.min(1, 0.3 + share * 0.5 + stars * 0.07)));
+  sfx.win();
+  ui.append(h('div', { class: 'page ending' }, h('div', { class: 'dialog end glass' },
+    h('div', { class: 'kicker' }, 'Festival Night · Act 3 of 3'),
+    h('h2', {}, 'The isles are lit'),
+    h('p', {}, `Your workflow ran the whole night. ${stars === 3 ? 'Not one lantern flickered.' : 'A few things wobbled, but the festival never stopped.'} Coins taken over the festival: ${store.coins}.`),
+    h('div', { class: 'row end' }, h('button', { class: 'btn primary', 'data-ending': '1', onclick: () => ending() }, 'Continue')))));
 }
 
 function nextAfter(l: Level): (() => void) | null {
@@ -169,18 +214,18 @@ function nextAfter(l: Level): (() => void) | null {
 }
 
 function winCard(l: Level, stars: number, crit: [string, boolean][], final: boolean) {
-  const w = WORLDS[l.world - 1];
+  const w = worldOf(l.world);
   const cpWorld = final ? CHECKPOINTS.find((c) => c.final === l.id)?.world : undefined;
   const isEnd = l.id === 'F';
-  const next = final ? () => { map(Math.min(8, (cpWorld ?? l.world) + 1)); } : isEnd ? () => ending() : nextAfter(l);
+  const next = final ? () => { map(Math.min(LAST, (cpWorld ?? l.world) + 1)); } : isEnd ? () => ending() : nextAfter(l);
   const lastOfWorld = final || worldLevels(l.world).at(-1) === l;
   const box = h('div', { class: 'win' },
-    h('div', { class: 'kicker' }, final ? `World ${cpWorld} checkpoint passed` : 'Ticket closed'),
+    h('div', { class: 'kicker' }, final ? `You weathered the storm over ${worldOf(cpWorld ?? l.world).name}` : 'Request done'),
     h('h2', {}, l.title),
     h('div', { class: 'bigstars', 'aria-label': `${stars} of 3 stars` }, ...[0, 1, 2].map((i) => h('span', { class: i < stars ? 'on' : '' }, '★'))),
     h('ul', { class: 'crit' }, ...crit.map(([t, ok]) => h('li', { class: ok ? 'ok' : '' }, ok ? '★ ' : '☆ ', t))),
     h('div', { class: 'aha' }, h('div', { class: 'kicker' }, 'What you learned'), h('p', {}, l.aha)),
-    final && cpWorld ? h('div', { class: 'cannow' }, ...WORLDS[cpWorld - 1].canNow.map((x) => h('p', {}, '✓ ', x))) : lastOfWorld && !final ? h('div', { class: 'cannow' }, h('p', { class: 'small dim' }, `Last ticket of ${w.name}. Next: the checkpoint.`)) : null,
+    final && cpWorld !== undefined ? h('div', { class: 'cannow' }, ...worldOf(cpWorld).canNow.map((x) => h('p', {}, '✓ ', x))) : lastOfWorld && !final && checkpointOf(l.world) ? h('div', { class: 'cannow' }, h('p', { class: 'small dim' }, `Last request of ${w.name}. A storm is coming in.`)) : null,
     h('div', { class: 'row end' },
       h('button', { class: 'btn ghost', onclick: () => startLevel(l, final) }, 'Play again'),
       h('button', { class: 'btn ghost', onclick: () => map(l.world) }, 'Map'),
@@ -191,12 +236,13 @@ function winCard(l: Level, stars: number, crit: [string, boolean][], final: bool
 function ending() {
   go('end');
   isl.setHosts(fleet(8), []); isl.drift = true;
-  ui.append(h('div', { class: 'page center' }, h('div', { class: 'dialog end' },
-    h('div', { class: 'kicker' }, 'Release Friday is done'),
-    h('h2', {}, 'One button. The whole shop.'),
-    h('p', {}, 'You started with three servers and a list. Now you can write an inventory, build playbooks that are safe to run twice, package them in roles, turn them into job templates anyone can launch, and chain them into a workflow that plans for every way a release can go wrong.'),
+  isl.fest.lightShow(0.5);
+  ui.append(h('div', { class: 'page ending' }, h('div', { class: 'dialog end glass' },
+    h('div', { class: 'kicker' }, 'The Starlight Festival'),
+    h('h2', {}, 'One button. Every isle.'),
+    h('p', {}, 'Eight nights ago you lit stalls one at a time, by hand, and could not keep up. Now you can write an inventory, aim at exactly the hosts you mean, build playbooks that are safe to run twice, package them in roles, turn them into job templates anyone can launch, and chain them into a workflow that plans for every way the night can go wrong.'),
     h('p', { class: 'dim' }, 'Next, try it on real machines: Red Hat has free interactive labs for Ansible Automation Platform.'),
-    h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: () => terms() }, 'Terms book'), h('button', { class: 'btn primary', onclick: () => map(8) }, 'Back to the map')))));
+    h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: () => terms() }, 'Terms book'), h('button', { class: 'btn primary', onclick: () => map(LAST) }, 'Back to the map')))));
 }
 
 // ------------------------------------------------------------------ Learn tours
@@ -208,7 +254,7 @@ function tour(ls: Lesson, then?: Level) {
   isl.setHosts(base, []);
   const labels = h('div', { class: 'labels' });
   const card = h('div', { class: 'lesson-card', role: 'dialog', 'aria-label': `Learn: ${ls.title}` });
-  ui.append(h('div', { class: 'page lesson' }, labels, h('header', { class: 'hud' }, h('button', { class: 'btn ghost', onclick: () => map(ls.world) }, '← Map'), h('div', { class: 'hud-title' }, h('span', { class: 'tag' }, `World ${ls.world}`), h('strong', {}, `Learn: ${ls.title}`)), h('div', { class: 'spacer' }), h('button', { class: 'btn ghost', onclick: () => terms() }, 'Terms')), card));
+  ui.append(h('div', { class: 'page lesson' }, labels, h('header', { class: 'hud' }, h('button', { class: 'btn ghost', onclick: () => map(ls.world) }, '← Map'), h('div', { class: 'hud-title' }, h('span', { class: 'tag' }, worldOf(ls.world).name), h('strong', {}, `Learn: ${ls.title}`)), h('div', { class: 'spacer' }), h('button', { class: 'btn ghost', onclick: () => terms() }, 'Terms')), card));
   isl.setOverlay(labels);
   const finish = () => { store.markToured(ls.world); sfx.win(); if (then) startLevel(then); else { const first = worldLevels(ls.world)[0]; if (first && levelOpen(first) && !store.solved(first.id)) startLevel(first); else map(ls.world); } };
   const show = () => {
@@ -233,7 +279,7 @@ function tour(ls: Lesson, then?: Level) {
       h('div', { class: 'dots', 'aria-hidden': 'true' }, ...ls.steps.map((_, j) => h('span', { class: j === i ? 'on' : j < i ? 'seen' : '' }))),
       h('div', { class: 'row end' },
         i > 0 ? h('button', { class: 'btn ghost', onclick: () => { i--; sfx.tick(); show(); } }, 'Back') : null,
-        h('button', { class: 'btn primary', 'data-lesson-next': '1', onclick: () => { if (i < ls.steps.length - 1) { i++; sfx.tick(); show(); } else finish(); } }, i < ls.steps.length - 1 ? 'Next' : then ? 'Start the first ticket' : 'Done')));
+        h('button', { class: 'btn primary', 'data-lesson-next': '1', onclick: () => { if (i < ls.steps.length - 1) { i++; sfx.tick(); show(); } else finish(); } }, i < ls.steps.length - 1 ? 'Next' : then ? 'Start the first request' : 'Done')));
     ($('[data-lesson-next]', card) as HTMLElement).focus();
   };
   lessonKey = (e) => {
@@ -245,8 +291,8 @@ function tour(ls: Lesson, then?: Level) {
 }
 
 // ------------------------------------------------------------------ checkpoint and expert quizzes
-function runQuiz(qs: Question[], titleText: string, pass: number, done: (score: number, passed: boolean) => void, back: () => void) {
-  let i = 0, score = 0;
+function runQuiz(qs: Question[], titleText: string, pass: number, done: (score: number, passed: boolean) => void, back: () => void, seconds = 0) {
+  let i = 0, score = 0, timer = 0;
   const wrap = h('div', { class: 'page center' });
   const card = h('div', { class: 'dialog quiz' });
   wrap.append(h('header', { class: 'hud' }, h('button', { class: 'btn ghost', onclick: back }, '← Map'), h('div', { class: 'hud-title' }, h('strong', {}, titleText))), card);
@@ -256,9 +302,10 @@ function runQuiz(qs: Question[], titleText: string, pass: number, done: (score: 
     const qn = qs[i];
     const fb = h('div', { class: 'feedback', 'aria-live': 'polite' });
     let answered = false;
-    put(card, h('div', { class: 'kicker' }, `Question ${i + 1} of ${qs.length}`), h('h3', {}, qn.q), qn.yaml ? h('pre', { class: 'yaml' }, qn.yaml) : null,
+    const clock = seconds ? h('div', { class: 'gust', role: 'timer' }, h('span', { class: 'gust-bar' })) : null;
+    put(card, h('div', { class: 'kicker' }, `Question ${i + 1} of ${qs.length}`), clock, h('h3', {}, qn.q), qn.yaml ? h('pre', { class: 'yaml' }, qn.yaml) : null,
       h('div', { class: 'choices' }, ...qn.choices.map((c, j) => h('button', { class: 'btn choice', 'data-choice': String(j), onclick: (e: Event) => {
-        if (answered) return; answered = true;
+        if (answered) return; answered = true; clearInterval(timer);
         const right = j === qn.answer; if (right) score++;
         (right ? sfx.right : sfx.wrong)();
         for (const b of card.querySelectorAll<HTMLButtonElement>('.choice')) { b.disabled = true; if (+b.dataset.choice! === qn.answer) b.classList.add('right'); }
@@ -269,6 +316,17 @@ function runQuiz(qs: Question[], titleText: string, pass: number, done: (score: 
         ($('[data-quiz-next]', card) as HTMLElement).focus();
       } }, c))), fb);
     ($('.choice', card) as HTMLElement).focus();
+    // In a storm the wind gives each question a time limit; when it runs out the answer is shown.
+    if (seconds && clock) {
+      let left = seconds * 10;
+      const bar = clock.firstChild as HTMLElement;
+      clearInterval(timer);
+      timer = window.setInterval(() => {
+        if (!card.isConnected) { clearInterval(timer); return; }
+        left--; bar.style.width = `${Math.max(0, left / (seconds * 10)) * 100}%`;
+        if (left <= 0) { clearInterval(timer); const wrong = [...card.querySelectorAll<HTMLButtonElement>('.choice')].find((b) => +b.dataset.choice! !== qn.answer); if (wrong) { answered = false; wrong.click(); } }
+      }, 100);
+    }
   };
   const end = () => {
     clear(card);
@@ -285,24 +343,26 @@ function quiz(world: number) {
   const cp = checkpointOf(world)!;
   go('quiz');
   isl.drift = true;
+  isl.setStorm(true);
   if (store.quizPassed(world)) return checkpointTicket(world);
-  runQuiz(shuffle(cp.questions), `World ${world} checkpoint`, cp.pass, (_s, passed) => { if (passed) { store.markQuiz(world); checkpointTicket(world); } }, () => map(world));
+  const qs = shuffle(cp.questions).slice(0, 3);
+  runQuiz(qs, `Storm over ${worldOf(world).name}`, Math.min(cp.pass, qs.length), (_s, passed) => { if (passed) { store.markQuiz(world); checkpointTicket(world); } }, () => map(world), 30);
 }
 
 function checkpointTicket(world: number) {
   const cp = checkpointOf(world)!;
   const l = byId(cp.final);
   overlay(h('div', {},
-    h('div', { class: 'kicker' }, `World ${world} checkpoint`),
-    h('h2', {}, 'One last ticket'),
-    h('p', {}, 'No guide and no hints this time: use what you learned. You can still open the Terms book.'),
+    h('div', { class: 'kicker' }, `Storm over ${worldOf(world).name}`),
+    h('h2', {}, 'One last request, in the rain'),
+    h('p', {}, 'No Beam and no hints this time: use what you learned. You can still open the Terms book.'),
     h('div', { class: 'row end' }, h('button', { class: 'btn ghost', onclick: () => map(world) }, 'Later'), h('button', { class: 'btn primary', 'data-start-final': '1', onclick: () => startLevel(l, true) }, 'Start'))));
 }
 
 function expertExam() {
   go('expert');
   isl.drift = true;
-  runQuiz(shuffle(EXPERT), 'Expert exam', Math.ceil(EXPERT.length * 0.75), (score) => { store.expertBest = score; map(8); }, () => map(8));
+  runQuiz(shuffle(EXPERT), 'Harbour master exam', Math.ceil(EXPERT.length * 0.75), (score) => { store.expertBest = score; map(LAST); }, () => map(LAST));
 }
 
 // ------------------------------------------------------------------ Terms book and settings
@@ -316,7 +376,7 @@ function terms(focus?: string) {
     for (const w of WORLDS) {
       const items = TERMS.filter((t) => t[2] === w.n && (!q || t[0].toLowerCase().includes(q) || t[1].toLowerCase().includes(q)));
       if (!items.length) continue;
-      list.append(h('h3', {}, `World ${w.n} · ${w.name}`), h('dl', {}, ...items.flatMap(([t, d]) => [h('dt', { class: `${t === focus ? 'hl' : ''}${learned.has(t) ? ' learned' : ''}`, id: `term-${t.replace(/\W+/g, '-')}` }, t), h('dd', { class: t === focus ? 'hl' : '' }, d)])));
+      list.append(h('h3', {}, w.name), h('dl', {}, ...items.flatMap(([t, d]) => [h('dt', { class: `${t === focus ? 'hl' : ''}${learned.has(t) ? ' learned' : ''}`, id: `term-${t.replace(/\W+/g, '-')}` }, t), h('dd', { class: t === focus ? 'hl' : '' }, d)])));
     }
     if (!list.firstChild) list.append(h('p', { class: 'dim' }, 'No term matches.'));
   };
@@ -331,13 +391,13 @@ function settings() {
   const row = (label: string, el: HTMLElement) => h('label', { class: 'setting' }, h('span', {}, label), el);
   const sel = (cur: string, opts: [string, string][], set: (v: string) => void) => h('select', { onchange: (e: Event) => { set((e.target as HTMLSelectElement).value); applySettings(); } }, ...opts.map(([v, t]) => h('option', { value: v, selected: v === cur }, t)));
   overlay(h('div', { class: 'settings' }, h('h2', {}, 'Settings'),
-    row('Mode', sel(store.mode ?? 'new', [['new', 'New to Ansible'], ['expert', 'I know Ansible']], (v) => { store.mode = v as Mode; if (screen === 'map') map(openWorld); })),
+    row('Mode', sel(store.mode ?? 'new', [['new', 'New keeper (new to Ansible)'], ['expert', 'Harbour master (I know Ansible)']], (v) => { store.mode = v as Mode; if (screen === 'map') map(openWorld); })),
     row('Theme', sel(store.theme, [['dark', 'Evening'], ['light', 'Daytime']], (v) => { store.theme = v as 'dark' | 'light'; })),
     row('Motion', sel(store.motion ? 'on' : 'off', [['on', 'On'], ['off', 'Reduced: results appear at once']], (v) => { store.motion = v === 'on'; })),
     row('Sound', sel(store.sound ? 'on' : 'off', [['on', 'On'], ['off', 'Off']], (v) => { store.sound = v === 'on'; })),
     row('Graphics', sel(store.quality, [['high', 'Best (glow and shadows)'], ['low', 'Faster']], (v) => { store.quality = v as 'high' | 'low'; })),
     h('div', { class: 'keys' }, h('h3', {}, 'Keys'), h('dl', {},
-      ...[['Space or R', 'Press the One Button'], ['Esc', 'Skip a run, close, or back to the map'], ['H', 'Hint'], ['T', 'Terms book'], ['Z', 'Undo (playbooks)'], ['Alt + ↑ / ↓', 'Move a task'], ['Delete', 'Remove a focused task'], ['1–9', 'Put the picked host in a group'], ['← / →', 'Learn tour cards'], ['Tab, Enter', 'Move around and press anything']].flatMap(([k, d]) => [h('dt', {}, h('kbd', {}, k)), h('dd', {}, d)]))),
+      ...[['Space or R', 'Press the One Button'], ['Esc', 'Skip a run, close, or back to the map'], ['H', 'Hint'], ['T', 'Terms book'], ['F', 'Turn the card over: show the file'], ['Z', 'Undo (playbooks)'], ['Alt + ↑ / ↓', 'Move a task'], ['Delete', 'Remove a focused task'], ['↑ / ↓', 'Pick a host in the logbook'], ['1–9', 'Tick a group, log in to a host, or pick an answer'], ['← / →', 'Learn tour cards'], ['Tab, Enter', 'Move around and press anything']].flatMap(([k, d]) => [h('dt', {}, h('kbd', {}, k)), h('dd', {}, d)]))),
     h('div', { class: 'row' }, h('button', { class: 'btn ghost danger', onclick: () => { if (confirm('Forget all progress and settings on this computer?')) { store.reset(); applySettings(); title(); $('.veil')?.remove(); } } }, 'Reset progress'))), 'Close');
 }
 
@@ -360,7 +420,7 @@ addEventListener('keydown', (e) => {
   if (lessonKey && lessonKey(e)) return;
   if (typing) return;
   if ((e.key === 't' || e.key === 'T') && screen !== 'title') { terms(); return; }
-  if (e.key === 'Escape' && (screen === 'level' || screen === 'lesson' || screen === 'quiz' || screen === 'expert')) { const w = view?.l.world ?? openWorld; map(w); return; }
+  if (e.key === 'Escape' && (screen === 'level' || screen === 'lesson' || screen === 'quiz' || screen === 'expert' || screen === 'end')) { const w = view?.l.world ?? openWorld; map(w); return; }
   if (e.key === 'Enter' && screen === 'title' && !(e.target instanceof HTMLButtonElement)) { ($('.one-button.hero') as HTMLElement).click(); }
 });
 addEventListener('resize', () => view?.insets());
@@ -368,7 +428,9 @@ addEventListener('resize', () => view?.insets());
 // A stand-in when WebGL is missing, so every screen still works.
 function stubIsland(): Island {
   const noop = () => {};
-  return new Proxy({ frames: 0, motion: true, drift: false, dragHosts: false, onPick: null, onDrop: null, anchor: () => null, send: (n: string[], _ms: number, d: (x: string) => void) => n.forEach(d) } as unknown as Island, { get: (t, k) => (k in t ? (t as unknown as Record<string | symbol, unknown>)[k] : noop) });
+  const loose = <T extends object>(base: T): T => new Proxy(base, { get: (t, k) => (k in t ? (t as Record<string | symbol, unknown>)[k] : noop) });
+  const fest = loose({ islePositions: () => [], islanderPress: (d: () => void) => d() });
+  return loose({ frames: 0, motion: true, drift: false, dragHosts: false, onPick: null, onDrop: null, fest, anchor: () => null, send: (n: string[], _ms: number, d: (x: string) => void) => n.forEach(d) }) as unknown as Island;
 }
 
 // For tests: read and drive the game without the mouse.

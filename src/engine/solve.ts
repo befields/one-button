@@ -2,6 +2,7 @@
 import { makeHost, type HostState, type Playbook } from './model.ts';
 import { runPlaybook, type RunResult } from './run.ts';
 import { checkGoals, allMet } from './goals.ts';
+import { resolvePattern } from './inventory.ts';
 import { launch, runWorkflow, type Workflow } from './controller.ts';
 import type { Level, PlaybookLevel, WorkflowLevel } from '../content/types.ts';
 
@@ -19,6 +20,13 @@ export function scenarioProblems(l: WorkflowLevel, wf: Workflow, sc: WorkflowLev
 
 export function startHosts(l: Level): HostState[] { return 'hosts' in l ? l.hosts.map(makeHost) : []; }
 
+/** What a host's lantern ends up as after a run: red (failed or unreachable), yellow (changed), green. */
+export function lanternOf(events: { kind: string; host?: string; status?: string }[], host: string): 'green' | 'yellow' | 'red' {
+  const st = events.filter((e) => e.kind === 'result' && e.host === host).map((e) => e.status);
+  if (st.includes('failed') || st.includes('unreachable')) return 'red';
+  return st.includes('changed') ? 'yellow' : 'green';
+}
+
 export function runLevelPlaybook(l: PlaybookLevel, pb: Playbook, hosts: HostState[], check = false): RunResult {
   return runPlaybook(pb, hosts, { files: l.files, templates: l.templates, groupVars: l.groupVars, roles: l.roles, check });
 }
@@ -28,12 +36,28 @@ export interface Verdict { ok: boolean; why: string[] }
 /** Does the level's own solution meet every goal (and every rule the ticket sets)? */
 export function verifySolution(l: Level): Verdict {
   const why: string[] = [];
+  if (l.kind === 'manual') return { ok: true, why };
+  if (l.kind === 'drill') {
+    for (const r of l.rounds) {
+      if (r.answer < 0 || r.answer >= r.options.length) why.push(`drill answer out of range: ${r.ask}`);
+      if (r.pattern) {
+        // The right pattern must hit a different set of hosts than every wrong one.
+        const hosts = startHosts(l);
+        const key = (p: string) => resolvePattern(p, hosts).map((h) => h.name).sort().join();
+        const right = key(r.options[r.answer]);
+        r.options.forEach((o, i) => { if (i !== r.answer && key(o) === right) why.push(`drill "${r.ask}": "${o}" hits the same hosts as the answer`); });
+      }
+    }
+    return { ok: !why.length, why };
+  }
   if (l.kind === 'inventory') {
     const hosts = startHosts(l);
     for (const h of hosts) h.groups = [...(l.solution[h.name] ?? [])];
     const r = runPlaybook([{ name: 'ping', hosts: l.ping, gatherFacts: false, tasks: [{ id: 'p', module: 'ping', args: {} }] }], hosts);
     const c = checkGoals(l.goals, r.hosts);
     if (!allMet(c)) why.push(`goals not met: ${c.filter((x) => !x.ok).map((x) => `${x.host} ${x.text}`).join('; ')}`);
+    if (l.aim && !l.aim.includes(l.ping)) why.push(`aim choices do not include the answer ${l.ping}`);
+    if (l.aim) { const key = (p: string) => resolvePattern(p, hosts).map((h) => h.name).sort().join(); for (const a of l.aim) if (a !== l.ping && key(a) === key(l.ping)) why.push(`aim "${a}" hits the same hosts as ${l.ping}`); }
   } else if (l.kind === 'adhoc') {
     const r = runPlaybook([{ name: 'ad hoc', hosts: l.solution.pattern, gatherFacts: false, tasks: [l.solution.task] }], startHosts(l));
     const c = checkGoals(l.goals, r.hosts);
@@ -65,6 +89,7 @@ export function verifySolution(l: Level): Verdict {
 
 /** The level's starting state must NOT already be solved (the ticket must ask for something). */
 export function startIsUnsolved(l: Level): boolean {
+  if (l.kind === 'manual' || l.kind === 'drill') return true;
   if (l.kind === 'workflow') {
     const wf: Workflow = { nodes: l.nodes, links: l.start };
     return l.scenarios.some((sc) => scenarioProblems(l, wf, sc).length > 0);

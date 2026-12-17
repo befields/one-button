@@ -1,0 +1,390 @@
+// One Button: the app. Title, mode choice, the map of worlds, Learn tours, checkpoints, the Expert
+// exam, the Terms book and settings. Tickets themselves live in ui/level.ts.
+import './ui/style.css';
+import { Island, type HostView } from './render/island.ts';
+import { LevelView } from './ui/level.ts';
+import { LEVELS, byId, worldLevels, checkpointOf } from './content/levels.ts';
+import { CHECKPOINTS, EXPERT } from './content/checks.ts';
+import { WORLDS, TERMS, LESSONS, EXPERT_INTRO } from './content/teach.ts';
+import type { Level, Lesson, Question } from './content/types.ts';
+import { store, type Mode } from './store.ts';
+import { sfx } from './audio/sfx.ts';
+import { createLogo } from './ui/logo.ts';
+import { $, clear, h, put, shuffle } from './ui/dom.ts';
+
+type Screen = 'title' | 'mode' | 'map' | 'lesson' | 'level' | 'quiz' | 'expert' | 'end';
+
+const canvas = $('#stage') as unknown as HTMLCanvasElement;
+const ui = $('#ui')!;
+let island: Island | null = null;
+try { island = new Island(canvas); canvas.style.display = 'block'; } catch { /* no WebGL: the game still works with a plain background */ }
+const isl = island ?? stubIsland();
+let screen: Screen = 'title';
+let view: LevelView | null = null;
+let lessonKey: ((e: KeyboardEvent) => boolean) | null = null;
+let openWorld = 1;
+
+function applySettings() {
+  document.documentElement.classList.toggle('light', store.theme === 'light');
+  isl.setTheme(store.theme === 'dark');
+  isl.motion = store.motion;
+  isl.setQuality(store.quality);
+  document.documentElement.classList.toggle('still', !store.motion);
+}
+applySettings();
+
+const expert = () => store.mode === 'expert';
+const levelOpen = (l: Level) => {
+  if (expert()) return true;
+  if (!worldOpen(l.world)) return false;
+  const ls = worldLevels(l.world); const i = ls.indexOf(l);
+  return i <= 0 || store.solved(ls[i - 1].id);
+};
+const worldOpen = (w: number) => expert() || w === 1 || checkpointDone(w - 1);
+const checkpointDone = (w: number) => { const c = checkpointOf(w); return !c || (store.quizPassed(w) && store.solved(c.final)); };
+const worldDone = (w: number) => worldLevels(w).every((l) => store.solved(l.id));
+
+function go(s: Screen) {
+  screen = s;
+  view?.destroy(); view = null; lessonKey = null;
+  clear(ui);
+  for (const x of document.querySelectorAll('.veil, .linkmenu, .toast')) x.remove();
+  isl.setInsets(0, 0, 0, 0);
+  isl.setOverlay(null);
+}
+
+// ------------------------------------------------------------------ title and mode
+function title() {
+  go('title');
+  isl.setHosts(fleet(5), []); isl.drift = true;
+  const start = () => { sfx.press(); if (store.mode) map(); else modePick(); };
+  ui.append(h('div', { class: 'page title' },
+    h('div', { class: 'brandbar' }, createLogo(store.theme === 'light' ? 'standard' : 'reverse')),
+    h('div', { class: 'title-block' },
+      h('div', { class: 'kicker' }, 'A game about Ansible Automation Platform'),
+      h('h1', { class: 'big' }, 'One Button'),
+      h('p', { class: 'lede' }, 'You look after the servers of a small outdoor shop on an island. Write the steps once, press one button, and every server does the work.'),
+      h('button', { class: 'one-button hero', onclick: start, 'aria-label': 'Start (Enter)' }, h('span', { class: 'ob-ring' }), h('span', { class: 'ob-label' }, 'Start')),
+      h('p', { class: 'small dim' }, 'Press the button or Enter. Mouse, touch and keyboard all work.'),
+    ),
+    h('div', { class: 'title-foot' }, h('button', { class: 'btn ghost', onclick: settings }, 'Settings'), h('span', { class: 'dim small' }, 'Runs offline. Nothing leaves this page.')),
+  ));
+}
+
+function modePick() {
+  go('mode');
+  isl.drift = true;
+  const pick = (m: Mode) => { store.mode = m; sfx.place(); map(); };
+  ui.append(h('div', { class: 'page center' }, h('div', { class: 'mode' },
+    h('h2', {}, 'How well do you know Ansible?'),
+    h('div', { class: 'mode-cards' },
+      h('button', { class: 'mode-card rec', onclick: () => pick('new'), 'data-mode': 'new' },
+        h('span', { class: 'tag' }, 'Recommended'), h('strong', {}, 'I am new to Ansible'),
+        h('span', {}, 'Every word is explained before you need it. Short tours, a guide on the first ticket of each world, and a checkpoint before you move on.')),
+      h('button', { class: 'mode-card', onclick: () => pick('expert'), 'data-mode': 'expert' },
+        h('strong', {}, 'I know Ansible'),
+        h('span', {}, EXPERT_INTRO))),
+    h('p', { class: 'small dim' }, 'You can switch at any time in Settings.'))));
+}
+
+// ------------------------------------------------------------------ the map
+function map(focusWorld?: number) {
+  go('map');
+  isl.setHosts(fleet(6), []); isl.drift = true;
+  if (focusWorld) openWorld = focusWorld;
+  else { const next = WORLDS.find((w) => worldOpen(w.n) && !(worldDone(w.n) && checkpointDone(w.n))); openWorld = next?.n ?? 8; }
+  const total = store.totalStars(), max = (LEVELS.length) * 3;
+  const head = h('header', { class: 'hud map-hud' },
+    createLogo(store.theme === 'light' ? 'standard' : 'reverse'),
+    h('div', { class: 'hud-title' }, h('strong', {}, 'One Button'), h('span', { class: 'tag' }, expert() ? 'Expert' : 'New to Ansible')),
+    h('div', { class: 'spacer' }),
+    h('span', { class: 'stars small', 'aria-label': `${total} of ${max} stars` }, `★ ${total} / ${max}`),
+    h('button', { class: 'btn ghost', onclick: () => terms() }, 'Terms'),
+    h('button', { class: 'btn ghost', onclick: settings }, 'Settings'));
+  const worlds = h('nav', { class: 'worlds', 'aria-label': 'Worlds' }, ...WORLDS.map((w) => {
+    const open = worldOpen(w.n), done = worldDone(w.n) && checkpointDone(w.n);
+    const stars = worldLevels(w.n).reduce((n, l) => n + store.stars(l.id), 0);
+    return h('button', { class: `world${open ? '' : ' locked'}${done ? ' done' : ''}${w.n === openWorld ? ' on' : ''}`, 'data-world': String(w.n), 'aria-pressed': String(w.n === openWorld), onclick: () => { openWorld = w.n; sfx.tick(); map(w.n); } },
+      h('span', { class: 'wn' }, open ? String(w.n) : '🔒'), h('span', { class: 'wname' }, w.name), h('span', { class: 'small dim' }, w.tagline),
+      h('span', { class: 'small stars' }, done ? '✓ ' : '', `★ ${stars}/${worldLevels(w.n).length * 3}`));
+  }));
+  ui.append(h('div', { class: 'page map' }, head, worlds, worldPanel(openWorld)));
+  ($(`.world[data-world="${openWorld}"]`) as HTMLElement | null)?.focus({ preventScroll: true });
+}
+
+function worldPanel(n: number): HTMLElement {
+  const w = WORLDS[n - 1];
+  const open = worldOpen(n);
+  const lesson = LESSONS.find((x) => x.world === n);
+  const cp = checkpointOf(n);
+  const ls = worldLevels(n);
+  const panel = h('section', { class: 'world-panel', 'aria-label': `World ${n}: ${w.name}` },
+    h('div', { class: 'wp-head' }, h('span', { class: 'kicker' }, `World ${n} · ${w.team} team`), h('h2', {}, w.name), h('p', { class: 'dim' }, w.tagline)),
+  );
+  if (!open) { panel.append(h('p', {}, `Finish the World ${n - 1} checkpoint to open this world.`)); return panel; }
+  panel.append(h('div', { class: 'learn' }, h('div', { class: 'kicker' }, 'In this world you will'), h('ul', {}, ...w.learn.map((x) => h('li', {}, x)))));
+  const steps = h('ol', { class: 'steps' });
+  if (lesson) steps.append(h('li', {}, h('button', { class: `step lesson${store.toured(n) ? ' done' : ''}`, 'data-lesson': String(n), onclick: () => tour(lesson) }, h('span', { class: 'si' }, '📖'), h('span', {}, h('strong', {}, `Learn: ${lesson.title}`), h('br', {}), h('span', { class: 'small dim' }, `${lesson.steps.length} short cards. ${store.toured(n) ? 'Seen: open it again any time.' : 'Start here.'}`)))));
+  for (const l of ls) {
+    const ok = levelOpen(l), st = store.stars(l.id);
+    steps.append(h('li', {}, h('button', { class: `step${st ? ' done' : ''}`, disabled: !ok, 'data-level': l.id, onclick: () => startLevel(l) },
+      h('span', { class: 'si' }, l.id === 'F' ? '★' : l.id.split('-')[1]),
+      h('span', {}, h('strong', {}, l.title), h('br', {}), h('span', { class: 'small dim' }, kindWord(l))),
+      h('span', { class: 'spacer' }), h('span', { class: 'stars', 'aria-label': `${st} of 3 stars` }, '★'.repeat(st) + '☆'.repeat(3 - st)))));
+  }
+  if (cp) {
+    const ready = expert() || worldDone(n);
+    const passed = store.quizPassed(n), finalDone = store.solved(cp.final);
+    steps.append(h('li', {}, h('button', { class: `step check${passed && finalDone ? ' done' : ''}`, disabled: !ready, 'data-checkpoint': String(n), onclick: () => quiz(n) },
+      h('span', { class: 'si' }, '✓'), h('span', {}, h('strong', {}, 'Checkpoint'), h('br', {}), h('span', { class: 'small dim' }, ready ? `${cp.questions.length} questions, then one ticket with no hints.` : 'Finish every ticket in this world first.')))));
+  }
+  panel.append(steps);
+  if (expert() && n === 8) panel.append(h('button', { class: 'btn primary', 'data-expert-exam': '1', onclick: expertExam }, `Take the Expert exam (${EXPERT.length} questions)${store.expertBest ? ` · best ${store.expertBest}/${EXPERT.length}` : ''}`));
+  else if (expert()) panel.append(h('p', { class: 'small dim' }, 'The Expert exam is in World 8.'));
+  return panel;
+}
+const kindWord = (l: Level) => ({ inventory: 'Inventory', adhoc: 'Ad hoc command', playbook: 'Playbook', template: 'Job template', workflow: 'Workflow' })[l.kind];
+
+function fleet(n: number): HostView[] { return Array.from({ length: n }, (_, i) => ({ name: i < n - 2 ? `web${i + 1}` : `db${i - n + 3}`, groups: [i < n - 2 ? 'webservers' : 'dbservers'] })); }
+
+// ------------------------------------------------------------------ tickets
+function startLevel(l: Level, final = false) {
+  if (!expert() && !final && !store.toured(l.world) && worldLevels(l.world)[0] === l) { const ls = LESSONS.find((x) => x.world === l.world); if (ls) return tour(ls, l); }
+  go('level');
+  view = new LevelView(l, {
+    island: isl, root: ui, expert: expert(), final,
+    exit: () => map(l.world),
+    openTerms: (t) => terms(t),
+    won: (stars, crit) => { store.setStars(l.id, stars); winCard(l, stars, crit, final); },
+  });
+}
+
+function nextAfter(l: Level): (() => void) | null {
+  if (l.id === 'F') return null;
+  const ls = worldLevels(l.world); const i = ls.indexOf(l);
+  if (i >= 0 && i < ls.length - 1) return () => startLevel(ls[i + 1]);
+  const cp = checkpointOf(l.world);
+  if (i === ls.length - 1 && cp && !(store.quizPassed(l.world) && store.solved(cp.final))) return () => quiz(l.world);
+  return () => map(l.world + (checkpointDone(l.world) ? 1 : 0));
+}
+
+function winCard(l: Level, stars: number, crit: [string, boolean][], final: boolean) {
+  const w = WORLDS[l.world - 1];
+  const cpWorld = final ? CHECKPOINTS.find((c) => c.final === l.id)?.world : undefined;
+  const isEnd = l.id === 'F';
+  const next = final ? () => { map(Math.min(8, (cpWorld ?? l.world) + 1)); } : isEnd ? () => ending() : nextAfter(l);
+  const lastOfWorld = final || worldLevels(l.world).at(-1) === l;
+  const box = h('div', { class: 'win' },
+    h('div', { class: 'kicker' }, final ? `World ${cpWorld} checkpoint passed` : 'Ticket closed'),
+    h('h2', {}, l.title),
+    h('div', { class: 'bigstars', 'aria-label': `${stars} of 3 stars` }, ...[0, 1, 2].map((i) => h('span', { class: i < stars ? 'on' : '' }, '★'))),
+    h('ul', { class: 'crit' }, ...crit.map(([t, ok]) => h('li', { class: ok ? 'ok' : '' }, ok ? '★ ' : '☆ ', t))),
+    h('div', { class: 'aha' }, h('div', { class: 'kicker' }, 'What you learned'), h('p', {}, l.aha)),
+    final && cpWorld ? h('div', { class: 'cannow' }, ...WORLDS[cpWorld - 1].canNow.map((x) => h('p', {}, '✓ ', x))) : lastOfWorld && !final ? h('div', { class: 'cannow' }, h('p', { class: 'small dim' }, `Last ticket of ${w.name}. Next: the checkpoint.`)) : null,
+    h('div', { class: 'row end' },
+      h('button', { class: 'btn ghost', onclick: () => startLevel(l, final) }, 'Play again'),
+      h('button', { class: 'btn ghost', onclick: () => map(l.world) }, 'Map'),
+      next ? h('button', { class: 'btn primary', 'data-next': '1', onclick: next }, isEnd ? 'Finish' : final ? 'Next world' : 'Next') : null));
+  overlay(box);
+}
+
+function ending() {
+  go('end');
+  isl.setHosts(fleet(8), []); isl.drift = true;
+  ui.append(h('div', { class: 'page center' }, h('div', { class: 'dialog end' },
+    h('div', { class: 'kicker' }, 'Release Friday is done'),
+    h('h2', {}, 'One button. The whole shop.'),
+    h('p', {}, 'You started with three servers and a list. Now you can write an inventory, build playbooks that are safe to run twice, package them in roles, turn them into job templates anyone can launch, and chain them into a workflow that plans for every way a release can go wrong.'),
+    h('p', { class: 'dim' }, 'Next, try it on real machines: Red Hat has free interactive labs for Ansible Automation Platform.'),
+    h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: () => terms() }, 'Terms book'), h('button', { class: 'btn primary', onclick: () => map(8) }, 'Back to the map')))));
+}
+
+// ------------------------------------------------------------------ Learn tours
+function tour(ls: Lesson, then?: Level) {
+  go('lesson');
+  isl.drift = false;
+  let i = 0;
+  const base: HostView[] = ls.hosts.map((x) => ({ name: x.name, groups: x.groups ?? [] }));
+  isl.setHosts(base, []);
+  const labels = h('div', { class: 'labels' });
+  const card = h('div', { class: 'lesson-card', role: 'dialog', 'aria-label': `Learn: ${ls.title}` });
+  ui.append(h('div', { class: 'page lesson' }, labels, h('header', { class: 'hud' }, h('button', { class: 'btn ghost', onclick: () => map(ls.world) }, '← Map'), h('div', { class: 'hud-title' }, h('span', { class: 'tag' }, `World ${ls.world}`), h('strong', {}, `Learn: ${ls.title}`)), h('div', { class: 'spacer' }), h('button', { class: 'btn ghost', onclick: () => terms() }, 'Terms')), card));
+  isl.setOverlay(labels);
+  const finish = () => { store.markToured(ls.world); sfx.win(); if (then) startLevel(then); else { const first = worldLevels(ls.world)[0]; if (first && levelOpen(first) && !store.solved(first.id)) startLevel(first); else map(ls.world); } };
+  const show = () => {
+    const s = ls.steps[i];
+    if (s.term) store.learn(s.term);
+    clear(labels); clear(card);
+    // What the island shows for this card.
+    if (s.focus === 'pads') isl.setHosts(ls.hosts.map((x) => ({ name: x.name, groups: [x.role === 'database' ? 'dbservers' : 'webservers'] })), ['webservers', 'dbservers']);
+    else isl.setHosts(base, []);
+    for (const x of base) labels.append(h('div', { class: 'hlabel', 'data-anchor': `host:${x.name}` }, h('span', { class: 'hname static' }, x.name)));
+    if (s.focus?.startsWith('host:')) labels.append(h('div', { class: 'focus-ring', 'data-anchor': `hosttop:${s.focus.slice(5)}`, 'data-align': 'above' }, '▼'));
+    if (s.focus === 'lighthouse' || s.focus === 'beam') labels.append(h('div', { class: 'focus-ring', 'data-anchor': 'lighthouse', 'data-align': 'above' }, '▼'));
+    if (s.focus === 'pads') for (const g of ['webservers', 'dbservers']) labels.append(h('div', { class: 'padlabel static', 'data-anchor': `pad:${g}` }, g));
+    if (s.focus === 'beam') setTimeout(() => isl.send(base.map((x) => x.name), 900, (n) => isl.showStatus(n, 'ok')), 300);
+    const termDef = s.term ? TERMS.find((t) => t[0] === s.term) : undefined;
+    put(card,
+      h('div', { class: 'lc-top' }, h('span', { class: 'kicker' }, `${i + 1} / ${ls.steps.length}`), s.term ? h('span', { class: 'termchip' }, s.term) : null),
+      h('p', { class: 'lc-text' }, s.text),
+      s.yaml ? h('pre', { class: 'yaml' }, s.yaml) : null,
+      s.focus === 'button' ? h('div', { class: 'mini-button', 'aria-hidden': 'true' }, h('span', { class: 'one-button tiny' }, h('span', { class: 'ob-ring' }), h('span', { class: 'ob-label' }, 'Run'))) : null,
+      termDef ? h('p', { class: 'small dim' }, 'Added to your Terms book.') : null,
+      h('div', { class: 'dots', 'aria-hidden': 'true' }, ...ls.steps.map((_, j) => h('span', { class: j === i ? 'on' : j < i ? 'seen' : '' }))),
+      h('div', { class: 'row end' },
+        i > 0 ? h('button', { class: 'btn ghost', onclick: () => { i--; sfx.tick(); show(); } }, 'Back') : null,
+        h('button', { class: 'btn primary', 'data-lesson-next': '1', onclick: () => { if (i < ls.steps.length - 1) { i++; sfx.tick(); show(); } else finish(); } }, i < ls.steps.length - 1 ? 'Next' : then ? 'Start the first ticket' : 'Done')));
+    ($('[data-lesson-next]', card) as HTMLElement).focus();
+  };
+  lessonKey = (e) => {
+    if (e.key === 'ArrowRight') { ($('[data-lesson-next]', card) as HTMLElement).click(); return true; }
+    if (e.key === 'ArrowLeft' && i > 0) { i--; show(); return true; }
+    return false;
+  };
+  show();
+}
+
+// ------------------------------------------------------------------ checkpoint and expert quizzes
+function runQuiz(qs: Question[], titleText: string, pass: number, done: (score: number, passed: boolean) => void, back: () => void) {
+  let i = 0, score = 0;
+  const wrap = h('div', { class: 'page center' });
+  const card = h('div', { class: 'dialog quiz' });
+  wrap.append(h('header', { class: 'hud' }, h('button', { class: 'btn ghost', onclick: back }, '← Map'), h('div', { class: 'hud-title' }, h('strong', {}, titleText))), card);
+  ui.append(wrap);
+  const show = () => {
+    clear(card);
+    const qn = qs[i];
+    const fb = h('div', { class: 'feedback', 'aria-live': 'polite' });
+    let answered = false;
+    put(card, h('div', { class: 'kicker' }, `Question ${i + 1} of ${qs.length}`), h('h3', {}, qn.q), qn.yaml ? h('pre', { class: 'yaml' }, qn.yaml) : null,
+      h('div', { class: 'choices' }, ...qn.choices.map((c, j) => h('button', { class: 'btn choice', 'data-choice': String(j), onclick: (e: Event) => {
+        if (answered) return; answered = true;
+        const right = j === qn.answer; if (right) score++;
+        (right ? sfx.right : sfx.wrong)();
+        for (const b of card.querySelectorAll<HTMLButtonElement>('.choice')) { b.disabled = true; if (+b.dataset.choice! === qn.answer) b.classList.add('right'); }
+        if (!right) (e.target as HTMLElement).classList.add('wrong');
+        put(fb, h('p', {}, h('strong', {}, right ? 'Right. ' : 'Not quite. '), qn.why),
+          qn.term ? h('button', { class: 'btn tiny ghost', onclick: () => terms(qn.term) }, `Look up ${qn.term}`) : null,
+          h('div', { class: 'row end' }, h('button', { class: 'btn primary', 'data-quiz-next': '1', onclick: () => { i++; if (i < qs.length) show(); else end(); } }, i < qs.length - 1 ? 'Next question' : 'See my score')));
+        ($('[data-quiz-next]', card) as HTMLElement).focus();
+      } }, c))), fb);
+    ($('.choice', card) as HTMLElement).focus();
+  };
+  const end = () => {
+    clear(card);
+    const passed = score >= pass;
+    (passed ? sfx.win : sfx.wrong)();
+    card.append(h('div', { class: 'kicker' }, titleText), h('h2', {}, `${score} / ${qs.length}`), h('p', {}, passed ? 'Passed.' : `You need ${pass} to pass. Read the answers again, then have another go: the questions come in a new order.`),
+      h('div', { class: 'row end' }, h('button', { class: 'btn ghost', onclick: back }, 'Map'), h('button', { class: `btn${passed ? '' : ' primary'}`, onclick: () => { i = 0; score = 0; qs = shuffle(qs); show(); } }, 'Try again'), passed ? h('button', { class: 'btn primary', 'data-quiz-done': '1', onclick: () => done(score, passed) }, 'Continue') : null));
+    if (!passed) done(score, false);
+  };
+  show();
+}
+
+function quiz(world: number) {
+  const cp = checkpointOf(world)!;
+  go('quiz');
+  isl.drift = true;
+  if (store.quizPassed(world)) return checkpointTicket(world);
+  runQuiz(shuffle(cp.questions), `World ${world} checkpoint`, cp.pass, (_s, passed) => { if (passed) { store.markQuiz(world); checkpointTicket(world); } }, () => map(world));
+}
+
+function checkpointTicket(world: number) {
+  const cp = checkpointOf(world)!;
+  const l = byId(cp.final);
+  overlay(h('div', {},
+    h('div', { class: 'kicker' }, `World ${world} checkpoint`),
+    h('h2', {}, 'One last ticket'),
+    h('p', {}, 'No guide and no hints this time: use what you learned. You can still open the Terms book.'),
+    h('div', { class: 'row end' }, h('button', { class: 'btn ghost', onclick: () => map(world) }, 'Later'), h('button', { class: 'btn primary', 'data-start-final': '1', onclick: () => startLevel(l, true) }, 'Start'))));
+}
+
+function expertExam() {
+  go('expert');
+  isl.drift = true;
+  runQuiz(shuffle(EXPERT), 'Expert exam', Math.ceil(EXPERT.length * 0.75), (score) => { store.expertBest = score; map(8); }, () => map(8));
+}
+
+// ------------------------------------------------------------------ Terms book and settings
+function terms(focus?: string) {
+  const learned = new Set(store.learned());
+  const search = h('input', { type: 'search', placeholder: 'Find a term', 'aria-label': 'Find a term' }) as HTMLInputElement;
+  const list = h('div', { class: 'termlist' });
+  const fill = () => {
+    clear(list);
+    const q = search.value.trim().toLowerCase();
+    for (const w of WORLDS) {
+      const items = TERMS.filter((t) => t[2] === w.n && (!q || t[0].toLowerCase().includes(q) || t[1].toLowerCase().includes(q)));
+      if (!items.length) continue;
+      list.append(h('h3', {}, `World ${w.n} · ${w.name}`), h('dl', {}, ...items.flatMap(([t, d]) => [h('dt', { class: `${t === focus ? 'hl' : ''}${learned.has(t) ? ' learned' : ''}`, id: `term-${t.replace(/\W+/g, '-')}` }, t), h('dd', { class: t === focus ? 'hl' : '' }, d)])));
+    }
+    if (!list.firstChild) list.append(h('p', { class: 'dim' }, 'No term matches.'));
+  };
+  search.addEventListener('input', fill);
+  fill();
+  overlay(h('div', { class: 'terms' }, h('div', { class: 'row' }, h('h2', {}, 'Terms book'), h('span', { class: 'spacer' }), search), h('p', { class: 'small dim' }, 'Every word the game uses, in plain English.'), list), 'Close');
+  if (focus) $(`#term-${focus.replace(/\W+/g, '-')}`)?.scrollIntoView({ block: 'center' });
+  else search.focus();
+}
+
+function settings() {
+  const row = (label: string, el: HTMLElement) => h('label', { class: 'setting' }, h('span', {}, label), el);
+  const sel = (cur: string, opts: [string, string][], set: (v: string) => void) => h('select', { onchange: (e: Event) => { set((e.target as HTMLSelectElement).value); applySettings(); } }, ...opts.map(([v, t]) => h('option', { value: v, selected: v === cur }, t)));
+  overlay(h('div', { class: 'settings' }, h('h2', {}, 'Settings'),
+    row('Mode', sel(store.mode ?? 'new', [['new', 'New to Ansible'], ['expert', 'I know Ansible']], (v) => { store.mode = v as Mode; if (screen === 'map') map(openWorld); })),
+    row('Theme', sel(store.theme, [['dark', 'Evening'], ['light', 'Daytime']], (v) => { store.theme = v as 'dark' | 'light'; })),
+    row('Motion', sel(store.motion ? 'on' : 'off', [['on', 'On'], ['off', 'Reduced: results appear at once']], (v) => { store.motion = v === 'on'; })),
+    row('Sound', sel(store.sound ? 'on' : 'off', [['on', 'On'], ['off', 'Off']], (v) => { store.sound = v === 'on'; })),
+    row('Graphics', sel(store.quality, [['high', 'Best (glow and shadows)'], ['low', 'Faster']], (v) => { store.quality = v as 'high' | 'low'; })),
+    h('div', { class: 'keys' }, h('h3', {}, 'Keys'), h('dl', {},
+      ...[['Space or R', 'Press the One Button'], ['Esc', 'Skip a run, close, or back to the map'], ['H', 'Hint'], ['T', 'Terms book'], ['Z', 'Undo (playbooks)'], ['Alt + ↑ / ↓', 'Move a task'], ['Delete', 'Remove a focused task'], ['1–9', 'Put the picked host in a group'], ['← / →', 'Learn tour cards'], ['Tab, Enter', 'Move around and press anything']].flatMap(([k, d]) => [h('dt', {}, h('kbd', {}, k)), h('dd', {}, d)]))),
+    h('div', { class: 'row' }, h('button', { class: 'btn ghost danger', onclick: () => { if (confirm('Forget all progress and settings on this computer?')) { store.reset(); applySettings(); title(); $('.veil')?.remove(); } } }, 'Reset progress'))), 'Close');
+}
+
+// ------------------------------------------------------------------ dialogs and keys
+function overlay(content: HTMLElement, closeLabel?: string) {
+  $('.veil.app')?.remove();
+  const prev = document.activeElement as HTMLElement | null;
+  const veil = h('div', { class: 'veil app' }, h('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true' }, content, closeLabel ? h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: () => close() }, closeLabel)) : null));
+  const close = () => { veil.remove(); prev?.focus?.(); };
+  veil.addEventListener('keydown', (e) => { if (e.key === 'Escape' && closeLabel) { e.stopPropagation(); close(); } });
+  document.body.append(veil);
+  (veil.querySelector('.btn.primary, input, button') as HTMLElement | null)?.focus();
+}
+
+addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey) return;
+  const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement;
+  if ($('.veil.app')) { if (e.key === 'Enter' && !typing && !(e.target instanceof HTMLButtonElement)) ($('.veil.app .btn.primary') as HTMLElement | null)?.click(); return; }
+  if (view && view.key(e)) return;
+  if (lessonKey && lessonKey(e)) return;
+  if (typing) return;
+  if ((e.key === 't' || e.key === 'T') && screen !== 'title') { terms(); return; }
+  if (e.key === 'Escape' && (screen === 'level' || screen === 'lesson' || screen === 'quiz' || screen === 'expert')) { const w = view?.l.world ?? openWorld; map(w); return; }
+  if (e.key === 'Enter' && screen === 'title' && !(e.target instanceof HTMLButtonElement)) { ($('.one-button.hero') as HTMLElement).click(); }
+});
+addEventListener('resize', () => view?.insets());
+
+// A stand-in when WebGL is missing, so every screen still works.
+function stubIsland(): Island {
+  const noop = () => {};
+  return new Proxy({ frames: 0, motion: true, drift: false, dragHosts: false, onPick: null, onDrop: null, anchor: () => null, send: (n: string[], _ms: number, d: (x: string) => void) => n.forEach(d) } as unknown as Island, { get: (t, k) => (k in t ? (t as unknown as Record<string | symbol, unknown>)[k] : noop) });
+}
+
+// For tests: read and drive the game without the mouse.
+declare global { interface Window { __onebutton: unknown } }
+window.__onebutton = {
+  get screen() { return screen; },
+  frames: () => isl.frames,
+  webgl: !!island,
+  level: () => view?.state() ?? null,
+  solve: () => view?.applySolution(),
+  run: () => view?.go(),
+  open: (id: string, final = false) => startLevel(byId(id), final),
+  map: (w?: number) => map(w),
+  setMode: (m: Mode) => { store.mode = m; },
+  levels: () => LEVELS.map((l) => l.id),
+  answer: (id: string) => byId(id).after?.answer,
+};
+
+title();

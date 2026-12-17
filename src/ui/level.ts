@@ -13,6 +13,7 @@ import { launch, missingFields, runWorkflow, type JobTemplate, type LinkType, ty
 import { plain } from '../engine/messages.ts';
 import { TERMS } from '../content/teach.ts';
 import { sfx } from '../audio/sfx.ts';
+import { music } from '../audio/music.ts';
 import { store } from '../store.ts';
 import { $, clear, h, put } from './dom.ts';
 
@@ -945,6 +946,7 @@ export class LevelView {
   /** Plays the run's events: packets fly from the lighthouse, hosts light up, the output prints. */
   private async playRun(r: RunResult, style: 'adhoc' | 'playbook', cmd: string) {
     this.busy = true; this.skip = !store.motion;
+    music.intensity(true);
     this.el.classList.add('running');
     clear(this.consoleEl);
     const raw = this.logOpen();
@@ -981,6 +983,7 @@ export class LevelView {
     this.runningTask = null;
     if (this.l.kind === 'playbook') { this.renderYaml(); this.markRunning(null); }
     this.el.classList.remove('running');
+    music.intensity(false);
     this.busy = false;
   }
 

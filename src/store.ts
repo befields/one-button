@@ -20,6 +20,9 @@ export const store = {
   set motion(m: boolean) { set('motion', m); },
   get sound(): boolean { return get<boolean>('sound', true); },
   set sound(s: boolean) { set('sound', s); },
+  /** Music: on, quiet or off. Sound off silences it too. */
+  get music(): 'on' | 'quiet' | 'off' { return get<'on' | 'quiet' | 'off'>('music', 'on'); },
+  set music(m: 'on' | 'quiet' | 'off') { set('music', m); },
   get quality(): 'high' | 'low' { return get<'high' | 'low'>('quality', 'high'); },
   set quality(q: 'high' | 'low') { set('quality', q); },
   toured: (w: number) => list('toured').includes(String(w)),

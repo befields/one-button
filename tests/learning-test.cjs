@@ -9,11 +9,13 @@ const { launch, open, waitFrames, check, done } = require('./lib.cjs');
   await page.click('.one-button.hero');
   await page.click('[data-mode="new"]');
   check(await page.evaluate(() => window.__onebutton.screen) === 'map', 'map after choosing New keeper');
+  check(await page.evaluate(() => window.__onebutton.music().mood) === 'harbour', 'the map plays the harbour music');
   check(await page.locator('[data-world="1"].locked').count() === 1, 'world 1 waits for the prologue');
   check((await page.textContent('.nights')).includes('8 nights'), 'the map counts the nights to the festival');
   // The prologue: fix three stalls by hand.
   await page.click('[data-level="P-1"]');
   check(await page.evaluate(() => window.__onebutton.level()?.kind) === 'manual', 'P-1 is done by hand');
+  check(await page.evaluate(() => window.__onebutton.music().mood) === 'rush', 'the prologue plays the ferry-clock music');
   await page.click('.coach .btn.primary');
   await page.click('.coach .btn.primary');
   for (const [i, n] of ['web1', 'web2', 'web3'].entries()) {
@@ -32,6 +34,7 @@ const { launch, open, waitFrames, check, done } = require('./lib.cjs');
   check(await page.evaluate(() => window.__onebutton.screen) === 'level', 'tour leads into 1-1');
   check(await page.locator('.yaml-wrap.open').count() === 0, 'the file stays face down until asked for');
   check(await page.locator('.logbook').count() === 1, 'the logbook is on screen');
+  check(await page.evaluate(() => window.__onebutton.music().mood) === 'work', 'a request plays the work music');
   await page.click('.coach .btn.primary');
   await page.click('.labels [data-host="web1"]');
   check((await page.evaluate(() => window.__onebutton.level().written)).includes('web1'), 'clicking web1 writes it in the logbook');

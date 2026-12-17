@@ -11,6 +11,7 @@ import { WORLDS, TERMS, LESSONS, EXPERT_INTRO } from './content/teach.ts';
 import type { Level, Lesson, Question } from './content/types.ts';
 import { store, type Mode } from './store.ts';
 import { sfx } from './audio/sfx.ts';
+import { music, type Mood } from './audio/music.ts';
 import { createLogo } from './ui/logo.ts';
 import { $, clear, h, put, shuffle } from './ui/dom.ts';
 
@@ -48,8 +49,9 @@ const worldOpen = (w: number): boolean => expert() || w === 0 || (checkpointOf(w
 const checkpointDone = (w: number) => { const c = checkpointOf(w); return !c || (store.quizPassed(w) && store.solved(c.final)); };
 const worldDone = (w: number) => worldLevels(w).every((l) => store.solved(l.id));
 
-function go(s: Screen) {
+function go(s: Screen, mood: Mood = 'harbour') {
   screen = s;
+  music.set(mood);
   view?.destroy(); view = null; lessonKey = null;
   clear(ui);
   for (const x of document.querySelectorAll('.veil, .linkmenu, .toast')) x.remove();
@@ -167,7 +169,7 @@ function fleet(n: number): HostView[] { return Array.from({ length: n }, (_, i) 
 function startLevel(l: Level, final = false, actDone = false) {
   if (!expert() && !final && !store.toured(l.world) && worldLevels(l.world)[0] === l) { const ls = LESSONS.find((x) => x.world === l.world); if (ls) return tour(ls, l); }
   if (l.id === 'F' && !actDone) return finaleIntro(l);
-  go('level');
+  go('level', final ? 'storm' : l.id === 'F' ? 'festival' : l.kind === 'manual' || l.kind === 'drill' ? 'rush' : 'work');
   if (final) isl.setStorm(true);
   const env = {
     island: isl, root: ui, expert: expert(), final,
@@ -180,7 +182,7 @@ function startLevel(l: Level, final = false, actDone = false) {
 
 /** The finale, act one: the story so far, and what Festival Night needs. */
 function finaleIntro(l: Level) {
-  go('lesson');
+  go('lesson', 'festival');
   isl.setHosts(fleet(8), []); isl.drift = true;
   overlay(h('div', { class: 'finale' },
     h('div', { class: 'kicker' }, 'Festival Night · Act 1 of 3'),
@@ -192,7 +194,7 @@ function finaleIntro(l: Level) {
 
 /** Act three: the light show, as grand as the stars earned across the game. */
 function festivalNight(stars: number) {
-  go('end');
+  go('end', 'festival');
   isl.setHosts(fleet(8), []); isl.drift = true;
   const share = LEVELS.length ? store.totalStars() / (LEVELS.length * 3) : 1;
   isl.fest.lightShow(Math.max(0.35, Math.min(1, 0.3 + share * 0.5 + stars * 0.07)));
@@ -234,7 +236,7 @@ function winCard(l: Level, stars: number, crit: [string, boolean][], final: bool
 }
 
 function ending() {
-  go('end');
+  go('end', 'festival');
   isl.setHosts(fleet(8), []); isl.drift = true;
   isl.fest.lightShow(0.5);
   ui.append(h('div', { class: 'page ending' }, h('div', { class: 'dialog end glass' },
@@ -341,7 +343,7 @@ function runQuiz(qs: Question[], titleText: string, pass: number, done: (score: 
 
 function quiz(world: number) {
   const cp = checkpointOf(world)!;
-  go('quiz');
+  go('quiz', 'storm');
   isl.drift = true;
   isl.setStorm(true);
   if (store.quizPassed(world)) return checkpointTicket(world);
@@ -360,7 +362,7 @@ function checkpointTicket(world: number) {
 }
 
 function expertExam() {
-  go('expert');
+  go('expert', 'work');
   isl.drift = true;
   runQuiz(shuffle(EXPERT), 'Harbour master exam', Math.ceil(EXPERT.length * 0.75), (score) => { store.expertBest = score; map(LAST); }, () => map(LAST));
 }
@@ -394,7 +396,8 @@ function settings() {
     row('Mode', sel(store.mode ?? 'new', [['new', 'New keeper (new to Ansible)'], ['expert', 'Harbour master (I know Ansible)']], (v) => { store.mode = v as Mode; if (screen === 'map') map(openWorld); })),
     row('Theme', sel(store.theme, [['dark', 'Evening'], ['light', 'Daytime']], (v) => { store.theme = v as 'dark' | 'light'; })),
     row('Motion', sel(store.motion ? 'on' : 'off', [['on', 'On'], ['off', 'Reduced: results appear at once']], (v) => { store.motion = v === 'on'; })),
-    row('Sound', sel(store.sound ? 'on' : 'off', [['on', 'On'], ['off', 'Off']], (v) => { store.sound = v === 'on'; })),
+    row('Sound', sel(store.sound ? 'on' : 'off', [['on', 'On'], ['off', 'Off (music too)']], (v) => { store.sound = v === 'on'; music.wake(); })),
+    row('Music', sel(store.music, [['on', 'On'], ['quiet', 'Quiet'], ['off', 'Off']], (v) => { store.music = v as 'on' | 'quiet' | 'off'; music.wake(); })),
     row('Graphics', sel(store.quality, [['high', 'Best (glow and shadows)'], ['low', 'Faster']], (v) => { store.quality = v as 'high' | 'low'; })),
     h('div', { class: 'keys' }, h('h3', {}, 'Keys'), h('dl', {},
       ...[['Space or R', 'Press the One Button'], ['Esc', 'Skip a run, close, or back to the map'], ['H', 'Hint'], ['T', 'Terms book'], ['F', 'Turn the card over: show the file'], ['Z', 'Undo (playbooks)'], ['Alt + ↑ / ↓', 'Move a task'], ['Delete', 'Remove a focused task'], ['↑ / ↓', 'Pick a host in the logbook'], ['1–9', 'Tick a group, log in to a host, or pick an answer'], ['← / →', 'Learn tour cards'], ['Tab, Enter', 'Move around and press anything']].flatMap(([k, d]) => [h('dt', {}, h('kbd', {}, k)), h('dd', {}, d)]))),
@@ -424,6 +427,8 @@ addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && screen === 'title' && !(e.target instanceof HTMLButtonElement)) { ($('.one-button.hero') as HTMLElement).click(); }
 });
 addEventListener('resize', () => view?.insets());
+// Browsers only allow sound after the player clicks, taps or presses a key.
+for (const ev of ['pointerdown', 'keydown'] as const) addEventListener(ev, () => music.wake(), { capture: true });
 
 // A stand-in when WebGL is missing, so every screen still works.
 function stubIsland(): Island {
@@ -447,6 +452,7 @@ window.__onebutton = {
   setMode: (m: Mode) => { store.mode = m; },
   levels: () => LEVELS.map((l) => l.id),
   answer: (id: string) => byId(id).after?.answer,
+  music: () => music.state(),
 };
 
 title();

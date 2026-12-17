@@ -1,5 +1,7 @@
 # One Button: design
 
+> The first design, kept for history. The game now follows [game-design.md](game-design.md) (Festival Night).
+
 **For:** someone who has never heard of Ansible. **Goal:** by the last level they build an
 Automation controller workflow that releases an app with one button, and they understand every
 part of it. An **I know Ansible** mode lets experienced people skip the teaching and take harder

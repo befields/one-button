@@ -17,14 +17,14 @@ Red Hat's brand standards, and isn't covered by any license of this repository.
 
 Ansible, Red Hat Ansible Automation Platform and Red Hat Enterprise Linux are trademarks of Red
 Hat, Inc. Module names, output formats and error messages shown in the game follow the official
-documentation; see [`docs/facts.md`](docs/facts.md). Pinecone Outfitters and its teams are
+documentation; see [`docs/facts.md`](docs/facts.md). The Lantern Isles and their islanders are
 made up.
 
 ## Third-party code
 
 - **three.js** 0.187.0, MIT License, bundled into the game.
 
-## Sound
+## Music and sound
 
-All sound effects are synthesized live in the browser by the game's own code (`src/audio/`). No
-samples or recordings are bundled.
+All music and sound effects are synthesized live in the browser by the game's own code
+(`src/audio/`). No samples or recordings are bundled.

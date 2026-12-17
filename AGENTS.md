@@ -21,7 +21,9 @@ node tests/run-all.cjs learning   # one group
 
 Node.js 22 or later. The browser tests use Google Chrome; set `CHROME_PATH` if it is not at `/usr/bin/google-chrome`. The tests are heavy, so run one group at a time on a small machine; CI runs them all.
 
-**House rules.** See "House rules" in `CONTRIBUTING.md`: one offline file, no network calls, tracking or external scripts; mouse, keyboard, touch, light and dark modes and reduced motion keep working; text is at least 17 px. Text reaches the page only as text nodes (`src/ui/dom.ts`).
+**Editions.** Both editions must keep working. The Red Hat edition shows the official logo; the general edition shows none.
+
+**House rules.** See "House rules" in `CONTRIBUTING.md`: one offline file, no network calls, tracking or external scripts; mouse, keyboard, touch, light and dark modes and reduced motion keep working; text is at least 17 px. Text reaches the page only as text nodes (`src/ui/dom.ts`). Music and sound are made in code at run time (`src/audio/`); no recorded or downloaded audio.
 
 ## Safety rules
 
@@ -56,8 +58,7 @@ These apply to every agent and every task in this repository. If a task seems to
 
 **Content.**
 - Original art, music, levels, characters and ideas only. Don't recreate another game or generate assets from someone else's work.
-- Red Hat logos and fonts come only from official sources and are never altered.
-- Music and sound are made in code at run time (`src/audio/`); no recorded or downloaded audio.
+- Red Hat logos and fonts come only from official sources and are never altered. The general edition shows no Red Hat logo.
 - Every technical fact is checked against official documentation, and the page you checked goes in the pull request.
 - Never invent facts, links, version numbers or test results. If you didn't run something, say so.
 

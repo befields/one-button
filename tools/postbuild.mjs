@@ -1,4 +1,4 @@
-// Turns dist/index.html into onebutton.html: adds a hash-based Content Security Policy,
+// Turns dist/index.html into onebutton.html (or onebutton-open.html with --open): adds a hash-based Content Security Policy,
 // fails on any web URL that is not a W3C namespace identifier, and reports the size.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -49,7 +49,10 @@ for (const m of html.matchAll(/https?:\/\/[^\s"'`<>)\\]*/g)) {
 }
 if (bad.length) { console.error(`Disallowed URLs in the build:\n${bad.join('\n')}`); process.exit(1); }
 
-const out = path.join(root, 'onebutton.html');
+// --open: the general edition (vite build --mode open). It must carry no SVG logo.
+const open = process.argv.includes('--open');
+if (open && /svg\+xml/.test(html)) { console.error('general edition: an SVG logo is still in the build'); process.exit(1); }
+const out = path.join(root, open ? 'onebutton-open.html' : 'onebutton.html');
 writeFileSync(out, html);
 const bytes = Buffer.byteLength(html);
 // Budget: under 3 MB.

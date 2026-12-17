@@ -10,8 +10,9 @@ Thanks for helping. Small pull requests are easiest to review: one idea per pull
 
 ## Build and test
 
-`npm ci && npm run build` proves every level's answer in the simulator, type-checks and builds
-`onebutton.html`; `npm test` runs the browser checks. See the README.
+`npm ci && npm run build:both` proves every level's answer in the simulator, type-checks and builds
+`onebutton.html` and the general edition `onebutton-open.html` (no Red Hat logo); `npm test` runs the
+browser checks. See the README.
 
 ## Adding a level
 

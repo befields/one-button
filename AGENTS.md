@@ -7,14 +7,14 @@ Read `CONTRIBUTING.md` too; everything there applies. If the two ever disagree, 
 ## Project
 
 - Source: `src/` (the simulated Ansible and controller in `src/engine/`, levels and teaching text in `src/content/`, the 3D isles in `src/render/`, screens in `src/ui/`, sound and music in `src/audio/`), `assets/`, `tools/`.
-- `onebutton.html` is built by `npm run build`. Rebuild it and commit it with your change; never edit it by hand.
+- `onebutton.html` (Red Hat edition, with the official logo) and `onebutton-open.html` (general edition, no logo) are built by `npm run build:both`. Rebuild them and commit them with your change; never edit them by hand.
 - Every level's own answer must win in the simulator. The build runs the validator (`npm run validate`).
 - Ansible and controller behaviour and wording follow the official documentation; every fact and its source is listed in `docs/facts.md`. Change a rule only with a source.
 - The game design (story, worlds, what is taught when) is in `docs/game-design.md`. Nothing appears on screen before it is taught.
 
 ```bash
 npm ci
-npm run build                     # validator, type-check, one file
+npm run build:both                # validator, type-check, both editions
 npm test                          # every browser test group
 node tests/run-all.cjs learning   # one group
 ```

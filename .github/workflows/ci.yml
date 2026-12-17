@@ -31,11 +31,12 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Build (every level proven by the solver, type-check, one file)
-        run: npm run build
+      - name: Build both editions (every level proven by the solver, type-check, one file each)
+        run: npm run build:both
       - name: Check the committed files match the build
         run: |
-          git diff --exit-code -- onebutton.html || { echo "::error::onebutton.html is out of date. Run npm run build and commit the result."; exit 1; }
+          git diff --exit-code -- onebutton.html onebutton-open.html || { echo "::error::onebutton.html or onebutton-open.html is out of date. Run npm run build:both and commit the result."; exit 1; }
+          if grep -q 'svg+xml' onebutton-open.html; then echo "::error::the general edition shows a logo"; exit 1; fi
 
   browser:
     name: Browser tests (${{ matrix.group }})

@@ -9,6 +9,8 @@
     "typecheck": "tsc --noEmit",
     "validate": "node tools/validate.ts",
     "build": "npm run validate && tsc --noEmit && vite build && node tools/postbuild.mjs",
+    "build:open": "npm run validate && tsc --noEmit && vite build --mode open && node tools/postbuild.mjs --open",
+    "build:both": "npm run build && npm run build:open",
     "test": "node tests/run-all.cjs"
   },
   "dependencies": {

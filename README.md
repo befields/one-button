@@ -24,6 +24,7 @@ explanation. The game design is in `docs/game-design.md`.
 ## Play
 
 Open `onebutton.html` in a browser. It is one self-contained file: no network, no install.
+`onebutton-open.html` is the general edition: the same game without the Red Hat logo.
 Mouse, touch and keyboard all work (Space or R presses the button; H hint; T Terms book; Esc skips
 a run or goes back).
 

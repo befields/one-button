@@ -128,7 +128,7 @@ abstract class SideView<L extends ManualLevel | DrillLevel> implements GameView 
   insets() {
     const r = (sel: string) => $(sel, this.el)?.getBoundingClientRect();
     const narrow = innerWidth < 900;
-    this.env.island.setInsets(r('.hud')?.bottom ?? 56, narrow ? 0 : innerWidth - (r('.panel.right')?.left ?? innerWidth), narrow ? innerHeight * 0.45 : 0, narrow ? 0 : r('.panel.left')?.right ?? 0);
+    this.env.island.setInsets(r('.hud')?.bottom ?? 56, narrow ? 0 : innerWidth - (r('.panel.right')?.left ?? innerWidth), narrow ? innerHeight * 0.55 : 0, narrow ? 0 : r('.panel.left')?.right ?? 0);
   }
 
   protected modal(content: HTMLElement, closeLabel: string | null, onClose?: () => void): () => void {

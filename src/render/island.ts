@@ -26,6 +26,9 @@ interface Packet { mesh: THREE.Mesh; from: THREE.Vector3; to: THREE.Vector3; t0:
 
 const ISLAND_R = 11;
 
+/** Screen pixels kept free under the hosts for their DOM labels (name, role, groups, bet). */
+const LABEL_ROOM = 64;
+
 export class Island {
   readonly canvas: HTMLCanvasElement;
   private renderer: THREE.WebGLRenderer;
@@ -412,7 +415,8 @@ export class Island {
 
   /** Frames every host (and the lighthouse) in the space the HUD leaves free. */
   private fit() {
-    const { top, right, bottom, left } = this.insets;
+    const { top, right, left } = this.insets;
+    const bottom = this.insets.bottom + (this.view === 'map' ? 0 : LABEL_ROOM); // the host labels hang below the hosts
     const fw = Math.max(200, this.w - left - right), fh = Math.max(200, this.h - top - bottom);
     const box = new THREE.Box3().setFromPoints([new THREE.Vector3(-ISLAND_R * 0.85, 0, -9), new THREE.Vector3(ISLAND_R * 0.85, 3, ISLAND_R * 0.8), new THREE.Vector3(0, 8.6, -7.2)]);
     if (this.view === 'map') for (const p of this.fest.islePositions()) box.expandByPoint(p.clone().add(new THREE.Vector3(4, 2, 4))).expandByPoint(p.clone().add(new THREE.Vector3(-4, 0, -4)));
@@ -568,14 +572,53 @@ export class Island {
 
   private placeLabels() {
     const ov = this.overlay; if (!ov) return;
+    // Read every size first (a transform doesn't change layout), then spread host labels apart, then write.
+    type Spot = { el: HTMLElement; x: number; y: number; w: number; h: number; align: string };
+    const spots: Spot[] = [];
     for (const el of ov.querySelectorAll<HTMLElement>('[data-anchor]')) {
       const a = this.anchor(el.dataset.anchor!);
       if (!a || !a.vis) { el.style.visibility = 'hidden'; continue; }
-      el.style.visibility = '';
-      const align = el.dataset.align ?? 'top';
-      el.style.transform = `translate(${Math.round(a.x)}px, ${Math.round(a.y)}px) translate(-50%, ${align === 'top' ? '0' : align === 'above' ? '-100%' : '-50%'})`;
+      spots.push({ el, x: a.x, y: a.y, w: el.offsetWidth, h: el.offsetHeight, align: el.dataset.align ?? 'top' });
+    }
+    const { top, right, bottom, left } = this.insets;
+    spreadLabels(spots.filter((s) => s.el.classList.contains('hlabel')), { left: left + 4, right: Math.min(ov.clientWidth, this.w - right) - 4, top: top + 4, bottom: Math.min(ov.clientHeight, this.h - bottom) - 4 });
+    for (const s of spots) {
+      s.el.style.visibility = '';
+      s.el.style.transform = `translate(${Math.round(s.x)}px, ${Math.round(s.y)}px) translate(-50%, ${s.align === 'top' ? '0' : s.align === 'above' ? '-100%' : '-50%'})`;
     }
   }
+}
+
+/** Moves host labels (centred on x, top at y) apart so no two overlap, inside the free area the panels leave.
+ *  A label moves sideways only a little (so it stays under its own host); one that still collides drops below
+ *  the label it meets, making staggered rows; a row that would run past the bottom stacks upward instead.
+ *  Deterministic, so labels don't jitter between frames. */
+export function spreadLabels(labels: { x: number; y: number; w: number; h: number }[], area: { left: number; right: number; top: number; bottom: number }, gap = 6) {
+  type L = typeof labels[0];
+  const hit = (a: L, b: L) => Math.abs(a.x - b.x) < (a.w + b.w) / 2 + gap && Math.abs(a.y + a.h / 2 - (b.y + b.h / 2)) < (a.h + b.h) / 2 + gap / 2;
+  const inside = (l: L) => { l.x = Math.min(Math.max(l.x, area.left + l.w / 2), Math.max(area.left + l.w / 2, area.right - l.w / 2)); };
+  const home = labels.map((l) => l.x), reach = 22;
+  labels.forEach(inside);
+  for (let pass = 0; pass < 8; pass++) {
+    let moved = false;
+    for (let i = 0; i < labels.length; i++) for (let j = i + 1; j < labels.length; j++) {
+      const a = labels[i], b = labels[j];
+      if (!hit(a, b)) continue;
+      const need = (a.w + b.w) / 2 + gap - Math.abs(a.x - b.x), dir = a.x <= b.x ? -1 : 1;
+      a.x += dir * need / 2; b.x -= dir * need / 2; moved = true;
+    }
+    labels.forEach((l, i) => { l.x = Math.min(Math.max(l.x, home[i] - reach), home[i] + reach); inside(l); });
+    if (!moved) break;
+  }
+  // Each move only goes one way and lands a full gap clear, so these end; the guards are belt and braces.
+  const down = [...labels].sort((a, b) => a.y - b.y || a.x - b.x);
+  for (let i = 0, guard = 0; i < down.length; i++) for (let j = 0; j < i && guard < 400; j++) if (hit(down[i], down[j])) { down[i].y = Math.max(down[i].y, down[j].y + down[j].h + gap); j = -1; guard++; }
+  if (!down.some((l) => l.y + l.h > area.bottom)) return;
+  // Too tall for the room below: pin the lowest to the bottom and stack the rest upward, never above the top.
+  const up = [...labels].sort((a, b) => b.y - a.y || a.x - b.x);
+  for (const l of up) l.y = Math.min(l.y, area.bottom - l.h);
+  for (let i = 0, guard = 0; i < up.length; i++) for (let j = 0; j < i && guard < 400; j++) if (hit(up[i], up[j])) { up[i].y = Math.min(up[i].y, up[j].y - up[i].h - gap); j = -1; guard++; }
+  for (const l of labels) l.y = Math.max(l.y, area.top);
 }
 
 function mulberry(a: number) { return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }

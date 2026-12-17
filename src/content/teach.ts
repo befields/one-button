@@ -90,7 +90,7 @@ export const TERMS: [string, string, number][] = [
   ['extra variables', 'Variables given at launch (or with -e). They win over every other variable.', 6],
   ['schedule', 'Runs a job template or workflow automatically at set times, such as every night.', 6],
   ['workflow job template', 'Links job templates and other steps into one plan that runs from one launch: the rail yard.', 7],
-  ['node', 'One step in a workflow: a job template, a project sync, an inventory sync or an approval.', 7],
+  ['node', 'One step in a workflow: a job template, another workflow, a project sync, an inventory sync or an approval.', 7],
   ['Run on success', 'A green link: the next node runs only if this one succeeded.', 7],
   ['Run on fail', 'A red link: the next node runs only if this one failed (or an approval was denied).', 7],
   ['Always run', 'A blue link: the next node runs whatever happened.', 7],
@@ -168,7 +168,7 @@ export const LESSONS: Lesson[] = [
   { world: 7, title: 'The rail yard', hosts: grouped(3, 1), steps: [
     { text: 'Festival Night is more than one button: get the latest recipes, set up, test, ask the Mayor, go live. Anything can go wrong on the way.' },
     { term: 'workflow job template', text: 'A workflow job template is a rail yard: buttons linked into one plan, started with one press.' },
-    { term: 'node', text: 'Each stop on the rails is a node: a job template, a project sync, an inventory sync or an approval.' },
+    { term: 'node', text: 'Each stop on the rails is a node: a job template, another workflow, a project sync, an inventory sync or an approval.' },
     { term: 'Run on success', text: 'An orb rolls from node to node. Green rails are Run on success, red are Run on fail, blue are Always run.' },
     { term: 'approval node', text: 'The Mayor\'s gate is an approval node: it waits for a yes or no. A no, or no answer in time, takes the red rail.' },
     { term: 'convergence', text: 'A node with two rails in waits by its convergence: Any (the default) needs one, All needs every one.' },

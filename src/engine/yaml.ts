@@ -5,7 +5,8 @@ import { type Play, type Playbook, type Task, fqcn } from './model.ts';
 export interface YamlLine { text: string; task?: string; play?: number }
 
 const needsQuotes = (v: string) => /^\{\{|^[*&!%@`]|: |#|^(yes|no|on|off|null)$/i.test(v) || v === '' || /^[\d.]+$/.test(v) && v.startsWith('0');
-export const q = (v: string) => (needsQuotes(v) ? `"${v.replace(/"/g, '\\"')}"` : v);
+// In a double-quoted YAML string, backslash and the double quote are the characters to escape.
+export const q = (v: string) => (needsQuotes(v) ? `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"` : v);
 
 function taskLines(t: Task, indent: string, out: YamlLine[]) {
   const push = (text: string) => out.push({ text, task: t.id });

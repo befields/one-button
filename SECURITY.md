@@ -2,7 +2,7 @@
 
 ## Reporting a problem
 
-Please report security problems privately through GitHub: open the **Security** tab of this repository and choose **Report a vulnerability**. Please don't open a public issue for a security problem.
+Please report security problems privately through GitHub: open the **Security** tab of this repository and choose **Report a vulnerability** ([direct link](https://github.com/befields/one-button/security/advisories/new)). Please don't open a public issue for a security problem.
 
 You can expect a first reply within a week. Once a fix is ready, it ships in a new build of the game and the report is credited, unless you'd rather stay anonymous.
 

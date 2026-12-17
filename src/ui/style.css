@@ -169,6 +169,24 @@ pre.yaml.cmd { color: #9fe6b8; }
 .button-row .tools { justify-content: flex-start; }
 .button-row > .switch { justify-self: end; background: var(--glass); padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); }
 .button-row .tools .btn { background: var(--glass); }
+/* The bar sits in the space between the side panels, so nothing in it runs under one. When that space is
+   narrow, the big button gets its own line and the side controls sit in a row below it, clear of its ring. */
+@media (min-width: 900px) {
+  .bottom { left: calc(12px + min(390px, 30vw) + 12px); right: calc(12px + min(470px, 35vw) + 12px); container-type: inline-size; }
+  .button-row { max-width: 100%; box-sizing: border-box; }
+}
+@container (max-width: 480px) {
+  .button-row { grid-template-columns: minmax(0, max-content) minmax(0, max-content); justify-content: center; column-gap: 8px; row-gap: 26px; padding-left: 4px; padding-right: 4px; }
+  .button-row > .switch, .button-row .tools .btn { white-space: normal; text-align: center; line-height: 1.2; min-width: 0; }
+  .button-row > .switch, .button-row .tools .btn { padding-left: 10px; padding-right: 10px; }
+  .button-row > .tools { flex-wrap: wrap; min-width: 0; }
+  .button-row > .one-button { grid-column: 1 / -1; grid-row: 2; justify-self: center; }
+  .button-row > .side:not(.tools), .button-row > .switch { grid-row: 3; justify-self: end; }
+  .button-row > .tools { grid-row: 3; justify-self: start; }
+  .button-row > .side:empty { display: none; }
+  .button-row > .bet-hint { grid-row: 1; }
+}
+
 
 /* labels over the island */
 .labels { position: absolute; inset: 0; pointer-events: none; z-index: 2; overflow: hidden; }

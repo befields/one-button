@@ -10,7 +10,7 @@ const SIZES = [{ width: 1440, height: 900 }, { width: 1024, height: 768 }, { wid
     // A frozen page (a layout loop) fails by name instead of hanging the run.
     const ev = (f, a) => Promise.race([page.evaluate(f, a), new Promise((_, no) => setTimeout(() => no(new Error(`${vp.width}px: the page stopped answering`)), 20000))]);
     const ids = await ev(() => window.__onebutton.levels());
-    const bad = [], hint = [], hidden = [];
+    const bad = [], hint = [], hidden = [], barHidden = [];
     let seen = 0;
     for (const id of ids) {
       await ev((i) => { document.querySelector('.veil.app')?.remove(); window.__onebutton.open(i); }, id);
@@ -26,17 +26,22 @@ const SIZES = [{ width: 1440, height: 900 }, { width: 1024, height: 768 }, { wid
         let ring = b && box(b); if (ring) { const g = ring.width / 8; ring = { left: ring.left - g, right: ring.right + g, top: ring.top - g, bottom: ring.bottom + g }; }
         const panels = [...document.querySelectorAll('.panel')].filter((el) => el.offsetWidth && getComputedStyle(el).visibility !== 'hidden').map(box);
         const under = labs.filter((el) => panels.some((pb) => hit(box(el), pb))).map((el) => el.dataset.anchor);
-        return { n: labs.length, over, under, hint: !!(h && ring && h.offsetWidth && hit(box(h), ring, 0)) };
+        // on wide screens the button bar sits between the panels: none of its controls may run under one
+        const bar = innerWidth >= 900 ? [...document.querySelectorAll('.button-row > *, .button-row .tools > *')].filter((el) => el.offsetWidth && !el.classList.contains('tools') && !el.classList.contains('side')) : [];
+        const barUnder = bar.filter((el) => panels.some((pb) => hit(box(el), pb, 0))).map((el) => el.textContent.trim().slice(0, 20));
+        return { n: labs.length, over, under, barUnder, hint: !!(h && ring && h.offsetWidth && hit(box(h), ring, 0)) };
       });
       if (r.n) seen++;
       if (r.over.length) bad.push(`${id}: ${r.over.join(', ')}`);
       if (r.hint) hint.push(id);
       if (r.under.length) hidden.push(`${id}: ${r.under.join(', ')}`);
-      if ((r.over.length || r.hint || r.under.length) && process.env.ONEBUTTON_SHOTS) await shot(page, `labels-${vp.width}-${id}`);
+      if (r.barUnder.length) barHidden.push(`${id}: ${r.barUnder.join(', ')}`);
+      if ((r.over.length || r.hint || r.under.length || r.barUnder.length) && process.env.ONEBUTTON_SHOTS) await shot(page, `labels-${vp.width}-${id}`);
     }
     check(seen > 10, `${vp.width}×${vp.height}: host labels were measured on ${seen} levels`);
     check(!bad.length, `${vp.width}×${vp.height}: no two host labels overlap${bad.length ? ` (${bad.slice(0, 6).join('; ')})` : ''}`);
     check(!hidden.length, `${vp.width}×${vp.height}: no host label sits under a side panel${hidden.length ? ` (${hidden.slice(0, 6).join('; ')})` : ''}`);
+    check(!barHidden.length, `${vp.width}×${vp.height}: no button-bar control runs under a side panel${barHidden.length ? ` (${barHidden.slice(0, 6).join('; ')})` : ''}`);
     check(!hint.length, `${vp.width}×${vp.height}: the bet hint clears the big button and its pulsing ring${hint.length ? ` (${hint.slice(0, 6).join(', ')})` : ''}`);
     await page.close();
   }

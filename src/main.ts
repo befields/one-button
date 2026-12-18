@@ -2,13 +2,15 @@
 // (checkpoints), the finale and Festival Night, the Harbour master exam, the Terms book and settings.
 // Requests themselves live in ui/level.ts (Ansible work) and ui/side.ts (by hand, and drills).
 import './ui/style.css';
+// First, so its capture-phase listeners see every key and click before the game's own.
+import { attract } from './ui/attract.ts';
 import { Island, type HostView } from './render/island.ts';
 import { LevelView, type HostLevel } from './ui/level.ts';
 import { ManualView, DrillView, type GameView } from './ui/side.ts';
 import { LEVELS, byId, worldLevels, checkpointOf } from './content/levels.ts';
 import { CHECKPOINTS, EXPERT } from './content/checks.ts';
 import { WORLDS, TERMS, LESSONS, EXPERT_INTRO } from './content/teach.ts';
-import type { Level, Lesson, Question } from './content/types.ts';
+import type { Level, Lesson, Question, InventoryLevel, AdhocLevel } from './content/types.ts';
 import { store, type Mode } from './store.ts';
 import { sfx } from './audio/sfx.ts';
 import { music, type Mood } from './audio/music.ts';
@@ -81,6 +83,49 @@ function title() {
     ),
     h('div', { class: 'title-foot' }, h('button', { class: 'btn ghost', onclick: settings }, 'Settings'), h('span', { class: 'dim small' }, 'Runs offline. Nothing leaves this page.')),
   ));
+  attract.onTitle();
+}
+
+// ------------------------------------------------------------------ attract mode (the demo)
+// A good keeper plays three early requests through the real screens: the scripted player clicks
+// the same buttons a person would (synthetic clicks, which ui/attract.ts never mistakes for input).
+// Harbour master view, so there is no guide to dismiss and the file and the keeper's log are open.
+function demoLevel(id: string, alive: () => boolean, onWon: () => void): LevelView {
+  const l = byId(id) as HostLevel;
+  go('level', 'work');
+  const v = new LevelView(l, {
+    island: isl, root: ui, expert: true, final: false,
+    exit: () => title(), openTerms: () => {},
+    // No stars are saved (store.ts skips every write while a demo plays); the win card shows as usual.
+    won: (stars, crit) => { if (!alive()) return; onWon(); winCard(l, stars, crit, false); },
+  });
+  view = v;
+  return v;
+}
+const demoPress = (sel: string) => { ui.querySelector<HTMLElement>(sel)?.click(); };
+async function demoScript(step: (ms: number) => Promise<void>, until: (ok: () => boolean, ms: number) => Promise<void>, alive: () => boolean) {
+  let won = false;
+  const win = () => { won = true; };
+  // 1-2: write each host under its trade in the logbook, aim at the stalls, ping.
+  const inv = byId('1-2') as InventoryLevel;
+  demoLevel(inv.id, alive, win); await step(1600);
+  for (const [host, groups] of Object.entries(inv.solution)) for (const g of groups) { demoPress(`[data-cell="${host}:${g}"]`); await step(750); }
+  demoPress(`[data-aim="${inv.ping}"]`); await step(1200);
+  demoPress('.play .one-button'); await until(() => won, 20000); await step(3200);
+  // 2-1: aim the order at the stalls, turn on become, run: nginx installed, no failure.
+  won = false;
+  const adhoc = byId('2-1') as AdhocLevel;
+  demoLevel(adhoc.id, alive, win); await step(1600);
+  ui.querySelectorAll<HTMLElement>('[data-target="pattern"] .chip').forEach((c) => { if (c.textContent === adhoc.solution.pattern) c.click(); });
+  await step(1100);
+  demoPress('[data-toggle="become"] input'); await step(1100);
+  demoPress('.play .one-button'); await until(() => won, 20000); await step(3200);
+  // 3-1: a playbook from two cards (install nginx, then start it at boot), run.
+  won = false;
+  demoLevel('3-1', alive, win); await step(1600);
+  demoPress('[data-card="tasks:0"]'); await step(1200);
+  demoPress('[data-card="tasks:1"]'); await step(1500);
+  demoPress('.play .one-button'); await until(() => won, 25000); await step(3800);
 }
 
 function modePick() {
@@ -430,6 +475,14 @@ addEventListener('resize', () => view?.insets());
 // Browsers only allow sound after the player clicks, taps or presses a key.
 for (const ev of ['pointerdown', 'keydown'] as const) addEventListener(ev, () => music.wake(), { capture: true });
 
+attract.init({
+  onTitle: () => screen === 'title' && !document.querySelector('.veil'),
+  motion: () => store.motion,
+  title: () => title(),
+  sound: () => music.wake(),
+  script: demoScript,
+});
+
 // A stand-in when WebGL is missing, so every screen still works.
 function stubIsland(): Island {
   const noop = () => {};
@@ -453,6 +506,7 @@ window.__onebutton = {
   levels: () => LEVELS.map((l) => l.id),
   answer: (id: string) => byId(id).after?.answer,
   music: () => music.state(),
+  demo: () => attract.state(),
 };
 
 title();

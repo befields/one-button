@@ -52,6 +52,12 @@ Every fact has its source in [`docs/facts.md`](docs/facts.md); what is taught wh
   </tr>
 </table>
 
+## Attract mode
+
+Leave the title screen alone for 20 seconds and the game plays itself for about 35 seconds: a scripted keeper sorts a logbook, sends an ad hoc order and builds a playbook through the real screens, then it goes back to the title. Any key, click, tap or gamepad button stops it at once, and that press does not also start a game. The demo saves nothing and stays quiet until you have touched the page. With reduced motion (your system setting or Settings → Motion) it never starts by itself.
+
+For the arcade site: `?demo=1` starts the demo right away and loops it (two seconds of title between runs), muted; `?demo=1&label=0` hides the "Demo · press any key" label. After a real input the page behaves like the normal game (the demo can start again after 20 idle seconds). `?idle=N` (seconds) is for the tests only.
+
 ## Editions
 
 The Red Hat edition (`onebutton.html`) shows official Red Hat logos; the general edition (`onebutton-open.html`) has none.
@@ -64,7 +70,7 @@ Open `onebutton.html` in a browser to play: no server, no network. To change it,
 npm ci
 npm run build:both               # prove every level's answer, type-check, build both editions
 npm test                         # every request played through the real screen in headless Chrome (set CHROME_PATH)
-node tests/run-all.cjs learning  # one test group (play-a, play-b, learning)
+node tests/run-all.cjs learning  # one test group (play-a, play-b, learning, labels, attract)
 npm run dev                      # Vite dev server
 ```
 

@@ -1,7 +1,9 @@
 // Progress and settings in localStorage (prefix "onebutton."). Nothing leaves the browser.
+// While the attract demo plays, nothing is written at all (demoState.active).
+import { demoState } from './demo-state.ts';
 const K = 'onebutton.';
 function get<T>(k: string, d: T): T { try { const v = localStorage.getItem(K + k); return v === null ? d : (JSON.parse(v) as T); } catch { return d; } }
-function set(k: string, v: unknown) { try { localStorage.setItem(K + k, JSON.stringify(v)); } catch { /* private mode */ } }
+function set(k: string, v: unknown) { if (demoState.active) return; try { localStorage.setItem(K + k, JSON.stringify(v)); } catch { /* private mode */ } }
 const list = (k: string) => get<string[]>(k, []);
 const addTo = (k: string, v: string) => { const l = list(k); if (!l.includes(v)) { l.push(v); set(k, l); } };
 
@@ -39,5 +41,5 @@ export const store = {
   /** First-time explanations already shown. */
   seen: (k: string) => list('seen').includes(k),
   markSeen(k: string) { addTo('seen', k); },
-  reset() { for (const k of Object.keys(localStorage)) if (k.startsWith(K)) localStorage.removeItem(k); },
+  reset() { if (demoState.active) return; for (const k of Object.keys(localStorage)) if (k.startsWith(K)) localStorage.removeItem(k); },
 };

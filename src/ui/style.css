@@ -425,3 +425,10 @@ code.fixed { padding: 2px 8px; border-radius: 6px; background: rgba(255, 255, 25
 .dialog.glass { background: var(--glass); backdrop-filter: blur(8px); max-width: 640px; pointer-events: auto; }
 .orb { stroke: #fff; stroke-width: 2; }
 .orb.success { fill: var(--ok); } .orb.failure { fill: var(--bad); } .orb.always { fill: var(--accent); }
+
+/* attract mode: the demo label (ui/attract.ts) */
+.attract-label { position: fixed; left: 50%; top: calc(66px + env(safe-area-inset-top, 0px)); transform: translateX(-50%); z-index: 80; pointer-events: none; display: flex; align-items: center; gap: 10px; padding: 8px 18px; border-radius: 999px; background: var(--glass2); border: 1px solid var(--line2); box-shadow: var(--shadow); color: var(--text); font: 700 1.05em var(--display); letter-spacing: 0.12em; text-transform: uppercase; white-space: nowrap; }
+.attract-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--primary); animation: attract-blink 1.2s ease-in-out infinite; }
+@keyframes attract-blink { 50% { opacity: 0.25; } }
+.still .attract-dot { animation: none; }
+@media (prefers-reduced-motion: reduce) { .attract-dot { animation: none; } }

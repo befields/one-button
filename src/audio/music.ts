@@ -2,6 +2,7 @@
 // a chord loop, a bass line, a melody written by a seeded random walk over the chords, and drums.
 // The scheduler looks a little ahead of the audio clock, so timing stays tight while the page works.
 import { store } from '../store.ts';
+import { demoState } from '../demo-state.ts';
 import { audio } from './sfx.ts';
 
 export type Mood = 'harbour' | 'work' | 'rush' | 'storm' | 'festival';
@@ -80,7 +81,7 @@ class Music {
   private busy = 0;
   mood: Mood = 'harbour';
 
-  private level() { return !store.sound || store.music === 'off' ? 0 : store.music === 'quiet' ? 0.22 : 0.45; }
+  private level() { return !store.sound || demoState.muted || store.music === 'off' ? 0 : store.music === 'quiet' ? 0.22 : 0.45; }
 
   /** Starts (or wakes) the music after a click or key; safe to call often. */
   wake() {

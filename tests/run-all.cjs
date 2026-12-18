@@ -9,6 +9,7 @@ const GROUPS = {
   'play-b': T('play-test.cjs', 'b'),
   learning: T('learning-test.cjs'),
   labels: T('labels-test.cjs'),
+  attract: T('attract-test.cjs'),
 };
 const want = process.argv.slice(2); const names = want.length ? want : Object.keys(GROUPS);
 for (const n of names) if (!GROUPS[n]) { console.error(`unknown group ${n}; groups: ${Object.keys(GROUPS).join(', ')}`); process.exit(2); }

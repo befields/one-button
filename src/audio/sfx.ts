@@ -1,12 +1,13 @@
 // Small synthesized sounds (Web Audio, no files). Off when the player turns sound off.
 import { store } from '../store.ts';
+import { demoState } from '../demo-state.ts';
 
 let ctx: AudioContext | null = null;
 /** The one audio context, shared with the music. Browsers start it only after a click or key. */
 export function audio(): AudioContext | null {
   try { ctx ??= new AudioContext(); if (ctx.state === 'suspended') void ctx.resume(); return ctx; } catch { return null; }
 }
-function ac(): AudioContext | null { return store.sound ? audio() : null; }
+function ac(): AudioContext | null { return store.sound && !demoState.muted ? audio() : null; }
 function tone(freq: number, dur: number, type: OscillatorType = 'sine', gain = 0.08, delay = 0, slide = 0) {
   const a = ac(); if (!a) return;
   const t = a.currentTime + delay;

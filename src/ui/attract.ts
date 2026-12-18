@@ -41,6 +41,8 @@ let interacted = false;
 let token = 0;
 let timer = 0;
 let runs = 0;
+let firstStart = 0;
+let firstTitle = 0;
 let label: HTMLElement | null = null;
 // Input that ended a demo: its matching keyup, and the rest of its click or tap, are swallowed too.
 const heldKeys = new Set<string>();
@@ -58,6 +60,7 @@ async function start() {
   if (active || !hooks) return;
   if (!hooks.onTitle() || (!looping && !hooks.motion())) { arm(); return; }
   active = true; runs++;
+  firstStart ||= performance.now();
   const mine = ++token;
   demoState.active = true;
   demoState.muted = looping || !interacted;
@@ -123,7 +126,7 @@ export const attract = {
   /** Called once by main.ts with what the demo needs from the game. */
   init(x: AttractHooks) { hooks = x; demoState.muted = looping; },
   /** Called whenever the title screen is shown. */
-  onTitle() { arm(); },
+  onTitle() { firstTitle ||= performance.now(); arm(); },
   /** For tests. */
-  state() { return { active, looping, runs, label: !!label, idleMs: IDLE_MS, urlDemo: URL_DEMO }; },
+  state() { return { active, looping, runs, firstStart: Math.round(firstStart), titleToStart: firstStart ? Math.round(firstStart - firstTitle) : null, label: !!label, idleMs: IDLE_MS, urlDemo: URL_DEMO }; },
 };

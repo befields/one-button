@@ -26,8 +26,9 @@ const waitActive = (page, on, timeout = 8000) => page.waitForFunction((x) => win
     const page = await openAt(browser, '?demo=1');
     const before = await storage(page);
     const t0 = Date.now();
-    check(await waitActive(page, true, 6000), `?demo=1 starts the demo within a few seconds (${Date.now() - t0} ms)`);
+    await waitActive(page, true, 6000);
     let s = await demo(page);
+    check(s.active && s.titleToStart !== null && s.titleToStart <= 3000, `?demo=1 starts the demo about 2 s after the title appears (${s.titleToStart} ms; page load to start ${s.firstStart} ms)`);
     check(s.label && /demo/i.test(s.labelText || '') && /press any key/i.test(s.labelText || ''), `the label shows: "${s.labelText}"`);
     check(s.music.level === 0, '?demo=1 is muted');
     await page.waitForFunction(() => window.__onebutton.screen === 'level' && window.__onebutton.level()?.id === '1-2', null, { timeout: 5000 });
@@ -72,9 +73,11 @@ const waitActive = (page, on, timeout = 8000) => page.waitForFunction((x) => win
 
   // A click on the Start button's spot during the demo: back to the title, and Start is not pressed.
   {
+    // Where Start sits, measured on a plain title (same viewport), before the demo page opens.
+    const plain = await openAt(browser, '');
+    const b = await plain.evaluate(() => { const r = document.querySelector('.one-button.hero').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    await plain.close();
     const page = await openAt(browser, '?demo=1&idle=2');
-    await page.waitForFunction(() => window.__onebutton.screen === 'title');
-    const b = await page.evaluate(() => { const r = document.querySelector('.one-button.hero').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
     const before = await storage(page);
     check(await waitActive(page, true), 'the demo starts (?demo=1&idle=2)');
     await page.waitForFunction(() => window.__onebutton.screen === 'level', null, { timeout: 8000 });

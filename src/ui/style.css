@@ -94,6 +94,13 @@ input[type=search] { font: inherit; color: var(--text); background: var(--glass2
 h1.big { font: 900 clamp(2.8rem, 8vw, 5.4rem)/0.95 var(--display); margin: 0.2em 0 0.25em; letter-spacing: -0.02em; }
 .lede { font-size: 1.12em; max-width: 34em; }
 .title-foot { display: flex; gap: 1rem; align-items: center; pointer-events: auto; }
+/* small phones: the title packs tighter, and scrolls rather than cutting its footer off below the screen */
+@media (max-width: 520px), (max-height: 700px) {
+  .page.title { overflow-y: auto; pointer-events: auto; justify-content: flex-start; gap: 12px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
+  .title-block { padding: 18px 20px; }
+  .title-block .lede { font-size: 1em; }
+  .title-foot { flex-wrap: wrap; gap: 0.5rem 1rem; }
+}
 .mode { max-width: 760px; padding: 28px; border-radius: 22px; background: var(--glass); border: 1px solid var(--line); box-shadow: var(--shadow); pointer-events: auto; text-align: center; }
 .mode-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 1.2rem 0; text-align: left; }
 .mode-card { display: flex; flex-direction: column; gap: 8px; padding: 20px; border-radius: 16px; border: 1px solid var(--line2); background: var(--glass2); }

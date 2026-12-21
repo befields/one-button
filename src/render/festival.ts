@@ -38,8 +38,11 @@ export class Festival {
   onCoin: ((host: string, ok: boolean) => void) | null = null;
   motion = true;
 
-  constructor(scene: THREE.Scene, hostPos: (name: string) => THREE.Vector3 | null, hostNames: () => string[]) {
-    this.scene = scene; this.hostPos = hostPos; this.hostNames = hostNames;
+  /** Called with each object this removes from the scene, so its GPU memory can be freed (Island's Freer). */
+  private free: (o: THREE.Object3D) => void;
+
+  constructor(scene: THREE.Scene, hostPos: (name: string) => THREE.Vector3 | null, hostNames: () => string[], free: (o: THREE.Object3D) => void = () => {}) {
+    this.scene = scene; this.hostPos = hostPos; this.hostNames = hostNames; this.free = free;
     // Rain: short streaks that fall and wrap around.
     const n = 1400, pos = new Float32Array(n * 6);
     for (let i = 0; i < n; i++) { const x = (Math.random() - 0.5) * 60, y = Math.random() * 30, z = (Math.random() - 0.5) * 60; pos.set([x, y, z, x + 0.15, y - 0.9, z], i * 6); }
@@ -106,7 +109,7 @@ export class Festival {
   setPedestal(on: boolean) { this.pedestal.visible = on; }
   pedestalAnchor(): THREE.Vector3 { return PEDESTAL.clone().add(new THREE.Vector3(0, 2.2, 0)); }
 
-  clearVisitors() { for (const w of this.walkers) this.scene.remove(w.g); this.walkers = []; for (const c of this.coins) this.scene.remove(c.m); this.coins = []; }
+  clearVisitors() { for (const w of this.walkers) { this.scene.remove(w.g); this.free(w.g); } this.walkers = []; for (const c of this.coins) { this.scene.remove(c.m); this.free(c.m); } this.coins = []; }
 
   private coin(at: THREE.Vector3, ok: boolean) {
     const m = new THREE.Mesh(ok ? new THREE.CylinderGeometry(0.22, 0.22, 0.06, 16) : new THREE.OctahedronGeometry(0.18), new THREE.MeshStandardMaterial({ color: ok ? 0xffd34d : 0xff5a5f, emissive: ok ? 0xffb020 : 0xff2020, emissiveIntensity: 0.8, metalness: 0.4 }));
@@ -123,7 +126,7 @@ export class Festival {
   // ------------------------------------------------------------------ map
   /** Small islands around the main one, one per world reached, joined by ferry lines. */
   setIsles(n: number, names: string[] = []) {
-    while (this.isles.children.length) this.isles.remove(this.isles.children[0]);
+    while (this.isles.children.length) { const c = this.isles.children[0]; this.isles.remove(c); this.free(c); }
     const sand = new THREE.MeshStandardMaterial({ color: 0xe8cf9a, roughness: 0.95 });
     const grass = new THREE.MeshStandardMaterial({ color: 0x4c8a3e, roughness: 0.95 });
     const leaf = new THREE.MeshStandardMaterial({ color: 0x2f6b3f, roughness: 0.85 });
@@ -206,14 +209,14 @@ export class Festival {
             this.coin(w.to, ok);
             this.onCoin?.(w.host, ok);
           }
-        } else { this.scene.remove(w.g); this.walkers.splice(i, 1); }
+        } else { this.scene.remove(w.g); this.free(w.g); this.walkers.splice(i, 1); }
       }
     }
     for (let i = this.coins.length - 1; i >= 0; i--) {
       const c = this.coins[i]; c.t += s;
       c.m.position.y += s * 1.2; c.m.rotation.z += s * 6;
       (c.m.material as THREE.MeshStandardMaterial).opacity = 1 - c.t;
-      if (c.t > 1) { this.scene.remove(c.m); this.coins.splice(i, 1); }
+      if (c.t > 1) { this.scene.remove(c.m); this.free(c.m); this.coins.splice(i, 1); }
     }
     // Rain falls and wraps; lightning lights the sky for a moment.
     if (this.rainOn) {

@@ -197,6 +197,7 @@ export const W6_8: Level[] = [
       { from: 'approve', to: 'deploy', type: 'success' }, { from: 'deploy', to: 'rollback', type: 'failure' },
       { from: 'test', to: 'chat', type: 'failure' }, { from: 'approve', to: 'chat', type: 'failure' }, { from: 'deploy', to: 'chat', type: 'always' },
     ],
-    order: [['deploy', 'chat'], ['test', 'chat']],
+    // the ticket's order: sync, set up, test, approve, go live (and roll back only after going live)
+    order: [['sync', 'setup'], ['setup', 'test'], ['test', 'approve'], ['approve', 'deploy'], ['deploy', 'rollback'], ['deploy', 'chat'], ['test', 'chat']],
   },
 ];

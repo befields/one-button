@@ -10,6 +10,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { Status } from '../engine/model.ts';
 import { Festival } from './festival.ts';
+import { Freer } from './free.ts';
 
 export type Face = 'calm' | 'happy' | 'sad' | 'sleep' | 'busy' | 'wow';
 export interface HostView { name: string; groups: string[]; down?: boolean; face?: Face }
@@ -33,6 +34,7 @@ export class Island {
   readonly canvas: HTMLCanvasElement;
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
+  private freer = new Freer(this.scene);
   private camera = new THREE.PerspectiveCamera(36, 1, 0.1, 500);
   private composer: EffectComposer | null = null;
   private bloom: UnrealBloomPass | null = null;
@@ -58,6 +60,7 @@ export class Island {
   private yaw = 0; private pitch = 0.72;
   private userYaw = 0; private userZoom = 1;
   private insets = { top: 0, right: 0, bottom: 0, left: 0 };
+  private awaitInsets = false;
   private w = 1; private h = 1;
   private last = performance.now();
   private beamTarget: THREE.Vector3 | null = null;
@@ -107,7 +110,7 @@ export class Island {
     this.scene.add(this.sky, this.sea, this.ground, this.padsG, this.hostsG, this.fx, this.lighthouse);
     this.buildIsland();
     this.buildLighthouse();
-    this.fest = new Festival(this.scene, (n) => this.hosts.get(n)?.target ?? null, () => [...this.hosts.values()].filter((h) => !h.down).map((h) => h.name));
+    this.fest = new Festival(this.scene, (n) => this.hosts.get(n)?.target ?? null, () => [...this.hosts.values()].filter((h) => !h.down).map((h) => h.name), (o) => this.freer.add(o));
 
     try {
       this.composer = new EffectComposer(this.renderer);
@@ -273,9 +276,9 @@ export class Island {
 
   /** Puts the hosts on the island. With pads, hosts stand on their first group's pad; others wait on the dock. */
   setHosts(views: HostView[], pads: string[] = []) {
-    for (const h of this.hosts.values()) this.hostsG.remove(h.group);
+    for (const h of this.hosts.values()) { this.hostsG.remove(h.group); this.freer.add(h.group); h.tex.dispose(); }
     this.hosts.clear();
-    for (const p of this.pads.values()) this.padsG.remove(p.mesh);
+    for (const p of this.pads.values()) { this.padsG.remove(p.mesh); this.freer.add(p.mesh); }
     this.pads.clear();
     pads.forEach((name, i) => {
       const color = GROUP_COLORS[i % GROUP_COLORS.length];
@@ -332,7 +335,7 @@ export class Island {
 
   private setRings(v: HostView) {
     const h = this.hosts.get(v.name); if (!h) return;
-    for (const r of h.rings) h.group.remove(r);
+    for (const r of h.rings) { h.group.remove(r); this.freer.add(r); }
     h.rings = [];
     const pads = [...this.pads.keys()];
     v.groups.forEach((g, i) => {
@@ -401,8 +404,10 @@ export class Island {
     this.resize();
   }
 
-  setOverlay(el: HTMLElement | null) { this.overlay = el; }
-  setInsets(top: number, right: number, bottom: number, left = 0) { this.insets = { top, right, bottom, left }; this.fit(); }
+  /** waitForInsets: keep the labels hidden until the new screen has measured its panels (setInsets). Until then the
+   *  insets are the last screen's (or none), and the labels would be spread over space that a panel now covers. */
+  setOverlay(el: HTMLElement | null, waitForInsets = false) { this.overlay = el; this.awaitInsets = !!el && waitForInsets; }
+  setInsets(top: number, right: number, bottom: number, left = 0) { this.insets = { top, right, bottom, left }; this.awaitInsets = false; this.fit(); }
 
   private resize() {
     this.w = innerWidth; this.h = innerHeight;
@@ -526,6 +531,7 @@ export class Island {
     const dt = Math.min(50, now - this.last); this.last = now;
     if (document.hidden || this.paused) return;
     this.frames++;
+    this.freer.flush();
     const t = now / 1000;
     (this.sea.material as THREE.ShaderMaterial).uniforms.t.value = this.motion ? t : 0;
     if (this.drift && this.motion) this.yaw = Math.sin(t / 9) * 0.35; else this.yaw += (0 - this.yaw) * 0.05;
@@ -572,6 +578,7 @@ export class Island {
 
   private placeLabels() {
     const ov = this.overlay; if (!ov) return;
+    if (this.awaitInsets) { for (const el of ov.querySelectorAll<HTMLElement>('[data-anchor]')) el.style.visibility = 'hidden'; return; }
     // Read every size first (a transform doesn't change layout), then spread host labels apart, then write.
     type Spot = { el: HTMLElement; x: number; y: number; w: number; h: number; align: string };
     const spots: Spot[] = [];

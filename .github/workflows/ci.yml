@@ -45,7 +45,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [play-a, play-b, learning]
+        # every group tests/run-all.cjs knows (labels: host labels clear each other and the panels; attract: the demo)
+        group: [play-a, play-b, learning, labels, attract]
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -8,7 +8,7 @@ import { type RunEvent, type RunResult, recapLines, runPlaybook } from '../engin
 import { inventoryIni, inventoryYaml, resolvePattern } from '../engine/inventory.ts';
 import { playbookLines, adhoc, q as yq } from '../engine/yaml.ts';
 import { checkGoals, allMet, goalText, type GoalCheck } from '../engine/goals.ts';
-import { startHosts, scenarioProblems, lanternOf } from '../engine/solve.ts';
+import { startHosts, scenarioProblems, lanternOf, runLevelPlaybook } from '../engine/solve.ts';
 import { launch, missingFields, runWorkflow, type JobTemplate, type LinkType, type WLink, type Workflow, type NodeResult } from '../engine/controller.ts';
 import { plain } from '../engine/messages.ts';
 import { TERMS } from '../content/teach.ts';
@@ -240,7 +240,10 @@ export class LevelView {
     this.renderGoals();
     this.renderLabels();
     this.renderCoach();
-    this.env.island.setOverlay(this.labels);
+    this.env.island.setOverlay(this.labels, true);
+    // measure the new panels now (layout is ready: the view is in the page), so the labels show on the next frame
+    // in the right place; measure again after the browser has painted, in case fonts or images moved them
+    if (this.el.isConnected) this.insets();
     requestAnimationFrame(() => this.insets());
   }
 
@@ -1147,7 +1150,7 @@ export class LevelView {
     this.paintIsland();
     this.settleBets(r);
     // A power flicker restarts every host: services that were not enabled at boot stay off.
-    if (l.kind !== 'inventory' && l.kind !== 'template' && l.event === 'flicker' && allMet(checkGoals(l.goals, this.hosts)) && !Object.values(r.recap).some((x) => x.failed)) {
+    if (l.kind !== 'inventory' && l.kind !== 'template' && l.event === 'flicker' && allMet(checkGoals(l.goals.map((g) => (g.kind === 'svc' ? { ...g, enabled: undefined } : g)), this.hosts)) && !Object.values(r.recap).some((x) => x.failed)) {
       this.env.island.flicker();
       let lost = 0;
       for (const x of this.hosts) for (const [, v] of x.services) if (v.running && !v.enabled) { v.running = false; lost++; }
@@ -1166,6 +1169,13 @@ export class LevelView {
     }
     if (l.kind === 'adhoc' || l.kind === 'playbook') ok = ok && !failed;
     if (l.kind === 'playbook' && l.requireCheck && !this.check) { ok = false; if (met) this.say('The goals are met, but this request asked you not to change anything. Reset the hosts, turn on Check and run again.'); }
+    // A dry run must still show what the request asks about: the hosts it reports as changed are the ones the
+    // level's own answer reports in check mode (an empty play changes nothing too, but answers nothing).
+    if (l.kind === 'playbook' && l.requireCheck && this.check && ok) {
+      const changedOn = (rr: RunResult) => [...new Set(rr.events.filter((e) => e.kind === 'result' && e.status === 'changed').map((e) => e.host))].sort().join(', ');
+      const want = changedOn(runLevelPlaybook(l, l.solution, startHosts(l), true)), got = changedOn(r);
+      if (want !== got) { ok = false; this.say(`Check mode changed nothing, good, but it reported ${got ? `changes on ${got}` : 'no changes at all'}. The request wants to see what the real task would change (${want}): keep that task in the play.`); }
+    }
     if (l.kind === 'playbook' && l.requireIdempotent && ok) {
       const again = runPlaybook(this.pb, this.hosts, { files: l.files, templates: l.templates, groupVars: l.groupVarChoices ? this.gv : l.groupVars, roles: l.roles });
       const ch = again.events.filter((e) => e.kind === 'result' && e.status === 'changed');

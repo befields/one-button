@@ -94,7 +94,10 @@ abstract class SideView<L extends ManualLevel | DrillLevel> implements GameView 
     );
     if (step?.target) (this.el.querySelector(`[data-target="${step.target}"]`) ?? this.el.querySelector(`[data-anchor="${step.target}"]`))?.classList.add('pulse');
     this.renderLabels();
-    env.island.setOverlay(this.labels);
+    env.island.setOverlay(this.labels, true);
+    // measure the new panels now (layout is ready: the view is in the page), so the labels show on the next frame
+    // in the right place; measure again after the browser has painted, in case fonts or images moved them
+    if (this.el.isConnected) this.insets();
     requestAnimationFrame(() => this.insets());
   }
   protected coachEvent(kind: string) {

@@ -241,6 +241,9 @@ export class LevelView {
     this.renderLabels();
     this.renderCoach();
     this.env.island.setOverlay(this.labels, true);
+    // measure the new panels now (layout is ready: the view is in the page), so the labels show on the next frame
+    // in the right place; measure again after the browser has painted, in case fonts or images moved them
+    if (this.el.isConnected) this.insets();
     requestAnimationFrame(() => this.insets());
   }
 
